@@ -215,6 +215,21 @@ def campaign_polarity(con: sqlite3.Connection, campaign: str) -> int:
     return row[0]
 
 
+def list_campaigns(con: sqlite3.Connection) -> list[str]:
+    """Names of all campaigns in the database, sorted."""
+    return [name for (name,) in con.execute("SELECT name FROM campaign ORDER BY name")]
+
+
+def list_shots(con: sqlite3.Connection, campaign: str) -> list[tuple[str, int, bool]]:
+    """All shots of one campaign as (level, number, is_withstand), sorted by level (as a number) and number."""
+    rows = con.execute(
+        "SELECT s.level, s.number, s.is_withstand FROM shot s JOIN campaign c ON c.id = s.campaign_id"
+        " WHERE c.name = ? ORDER BY CAST(s.level AS REAL), s.number",
+        (campaign,),
+    )
+    return [(level, number, bool(w)) for level, number, w in rows]
+
+
 def load_shot(con: sqlite3.Connection, campaign: str, level: str, number: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Read one shot from the database, in the same form as `read_shot`.
 

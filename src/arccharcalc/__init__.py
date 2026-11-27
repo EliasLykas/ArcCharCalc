@@ -13,10 +13,12 @@ from arccharcalc.db import (
     save_withstand,
     start_run,
 )
+from arccharcalc.gui import run as run_gui
 from arccharcalc.pipeline import align_breakdown, align_withstand, process_breakdown, process_withstand
 from arccharcalc.report import export_csv, plot_run, print_run
 
 USAGE = ("usage: arccharcalc <database file> <campaign> <level> <shot> <withstand level> <withstand shot>\n"
+         "   or: arccharcalc gui [database file]\n"
          "   or: arccharcalc import <database file> <campaign folder> <polarity>\n"
          "   or: arccharcalc show <database file> <run id>\n"
          "   or: arccharcalc export <database file> <run id> <output folder>")
@@ -42,6 +44,8 @@ def main() -> None:
     #   arccharcalc import ../results/arccharcalc.sqlite ../data/raw/2024-04-15_56-1-2sheds_LI-1.2-50_pos +1
     # Process one breakdown shot against the withstand shot of the same campaign (all 6 arguments required):
     #   arccharcalc ../results/arccharcalc.sqlite 2024-04-15_56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
+    # Open the GUI (correct tau_A, C_g, tau_B, amplitude by hand; the database can also be chosen in the window):
+    #   arccharcalc gui ../results/arccharcalc.sqlite
     # Print and plot a stored run again:
     #   arccharcalc show ../results/arccharcalc.sqlite 1
     # Write the computed waveforms of a stored run to CSV, one file per shot (for checks in Excel):
@@ -54,6 +58,10 @@ def main() -> None:
         new, skipped = import_campaign(con, Path(sys.argv[3]), int(sys.argv[4]))
         con.close()
         print(f"Imported {new} new shots, skipped {skipped} already in the database")
+        return
+
+    if len(sys.argv) > 1 and sys.argv[1] == "gui":
+        run_gui(Path(sys.argv[2]) if len(sys.argv) > 2 else None)
         return
 
     if len(sys.argv) > 1 and sys.argv[1] == "show":

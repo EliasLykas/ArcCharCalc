@@ -1,0 +1,538 @@
+"""Tkinter GUI (Phase 7): run a campaign, correct tau_A, C_g, tau_B and the amplitude by hand, see each change at
+once, and store everything as one run. The automatic values come from `align_*` once; every click only re-runs
+`process_*` (no `match`)."""
+
+import dataclasses
+import sqlite3
+import tkinter as tk
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Callable
+
+import numpy as np
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
+
+from arccharcalc.db import (
+    campaign_polarity,
+    connect,
+    import_campaign,
+    list_campaigns,
+    list_shots,
+    load_shot,
+    save_breakdown,
+    save_withstand,
+    start_run,
+)
+from arccharcalc.generator import double_exp_pu
+from arccharcalc.pipeline import (
+    Breakdown,
+    Withstand,
+    align_breakdown,
+    align_withstand,
+    process_breakdown,
+    process_withstand,
+)
+from arccharcalc.plotting import plot_current_voltage, plot_events, plot_qv, plot_waveform
+
+# Steps of the arrow buttons, (small, large): tau in μs (0.001 μs = 1 ns = one sample), C_g in nF, amplitude in kV.
+TAU_STEPS_US = (0.001, 0.01)
+CG_STEPS_NF = (0.0001, 0.001)  # 0.1 pF, 1 pF
+AMPLITUDE_STEPS_KV = (0.1, 1.0)
+
+PLOTS_A = ("Withstand vs double exponential", "Q-V (C_g)")
+PLOTS_B = ("Voltage vs reference", "Events", "I_exc vs I_c", "Q vs Q_g", "Currents C4/C2", "Current and voltage")
+
+
+@dataclass
+class _Shot:
+    """One breakdown shot in the GUI: its raw data, the automatic and the current values, and its result."""
+
+    level: str
+    number: int
+    t: np.ndarray  # μs
+    channels: dict[str, np.ndarray]  # V, raw
+    amplitude_auto: float  # kV, from align_breakdown
+    tau_auto: float  # μs, from align_breakdown (moved with tau_A, see App._set_withstand)
+    amplitude: float  # kV, current value (automatic or set by hand)
+    tau: float  # μs, current tau_B
+    result: Breakdown | None  # None: a value it depends on has changed, process again before use
+
+
+def _key(level: str, number: int) -> str:
+    """Shot name as shown in the GUI, e.g. "15.5/00003"."""
+    return f"{level}/{number:05d}"
+
+
+def _manual(value: float, auto: float) -> str:
+    """A star if the value was changed by hand. With a tolerance: steps back and forth leave float rounding (~1e-17)."""
+    return "" if abs(value - auto) < 1e-9 else " *"
+
+
+class App:
+    """The main window: tabs Data (select, run, results, save, import), Phase A (withstand) and Phase B (breakdowns).
+
+    A class, because the window must remember its state (database, results, current values) between clicks.
+    """
+
+    def __init__(self, root: tk.Tk, db: Path | None = None) -> None:
+        self.root = root
+        root.title("ArcCharCalc")
+        root.report_callback_exception = self._show_error  # every error of a click goes to a message box
+        self.con: sqlite3.Connection | None = None
+        # Results of the last Run (None before the first Run).
+        self.campaign = ""
+        self.polarity = 1
+        self.w_raw: tuple[np.ndarray, dict[str, np.ndarray], str, int] | None = None  # t_w, ch_w, level, number
+        self.w: Withstand | None = None
+        self.tau_a_auto = 0.0
+        self.c_g_auto = 0.0
+        self.c_g: float | None = None  # nF, set by hand; None = from the Q-V fit
+        self.shots: dict[str, _Shot] = {}
+
+        tabs = ttk.Notebook(root)
+        tabs.pack(fill="both", expand=True)
+        self.tabs = tabs
+        self._build_data_tab(tabs)
+        self._build_a_tab(tabs)
+        self._build_b_tab(tabs)
+        tabs.bind("<<NotebookTabChanged>>", lambda e: self._refresh_current_tab())
+        if db is not None:
+            self._open_db(db)
+
+    # ----- building the tabs -----
+
+    def _build_data_tab(self, tabs: ttk.Notebook) -> None:
+        """Tab Data: database, campaign, withstand and breakdown shots, Run, results table, Save, Import."""
+        tab = ttk.Frame(tabs, padding=8)
+        tabs.add(tab, text="Data")
+
+        row = ttk.Frame(tab)
+        row.pack(fill="x")
+        ttk.Button(row, text="Open database…", command=self._ask_open_db).pack(side="left")
+        ttk.Button(row, text="New database…", command=self._ask_new_db).pack(side="left", padx=4)
+        self.db_label = ttk.Label(row, text="no database")
+        self.db_label.pack(side="left", padx=8)
+
+        row = ttk.Frame(tab)
+        row.pack(fill="x", pady=4)
+        ttk.Label(row, text="Campaign").pack(side="left")
+        self.campaign_box = ttk.Combobox(row, state="readonly", width=50)
+        self.campaign_box.pack(side="left", padx=4)
+        self.campaign_box.bind("<<ComboboxSelected>>", lambda e: self._fill_shots())
+        ttk.Label(row, text="Polarity for import").pack(side="left", padx=(16, 0))
+        self.polarity_box = ttk.Combobox(row, state="readonly", width=4, values=("+1", "-1"))
+        self.polarity_box.current(0)
+        self.polarity_box.pack(side="left", padx=4)
+        ttk.Button(row, text="Import campaign folder…", command=self._import).pack(side="left")
+
+        row = ttk.Frame(tab)
+        row.pack(fill="x")
+        ttk.Label(row, text="Withstand shot").pack(side="left")
+        self.withstand_box = ttk.Combobox(row, state="readonly", width=14)
+        self.withstand_box.pack(side="left", padx=4)
+
+        ttk.Label(tab, text="Breakdown shots (Ctrl/Shift-click to choose several)").pack(anchor="w", pady=(4, 0))
+        # exportselection=False: the selection stays when another widget (a combobox) selects text
+        self.shot_list = tk.Listbox(tab, selectmode="extended", height=10, exportselection=False)
+        self.shot_list.pack(fill="x")
+
+        row = ttk.Frame(tab)
+        row.pack(fill="x", pady=4)
+        ttk.Button(row, text="Run", command=self._run).pack(side="left")
+        ttk.Button(row, text="Save run", command=self._save).pack(side="left", padx=4)
+
+        self.w_label = ttk.Label(tab, text="")
+        self.w_label.pack(anchor="w")
+        columns = ("shot", "up", "amplitude", "tau_b", "t1", "fj", "Ip1", "Ip2", "li")
+        headings = ("Shot", "Up (kV)", "Amplitude (kV)", "tau_B (μs)", "T1 (μs)", "fj (μs)", "Ip1 (μs)", "Ip2 (μs)", "li (μs)")
+        self.table = ttk.Treeview(tab, columns=columns, show="headings", height=10)
+        for c, h in zip(columns, headings):
+            self.table.heading(c, text=h)
+            self.table.column(c, width=105, anchor="e")
+        self.table.pack(fill="both", expand=True)
+        ttk.Label(tab, text="* = set by hand").pack(anchor="w")
+
+    def _adjuster(
+        self, parent: ttk.Frame, label: str, steps: tuple[float, float],
+        on_step: Callable[[float], None], on_reset: Callable[[], None],
+    ) -> ttk.Label:
+        """One row "label ◀◀ ◀ ▶ ▶▶ Reset value"; returns the label that shows the value."""
+        row = ttk.Frame(parent)
+        row.pack(anchor="w", pady=2)
+        ttk.Label(row, text=label, width=12).pack(side="left")
+        small, large = steps
+        for text, d in (("◀◀", -large), ("◀", -small), ("▶", small), ("▶▶", large)):
+            # d=d: the lambda keeps this loop's d (a bare d would be the last value of the loop for all buttons)
+            ttk.Button(row, text=text, width=3, command=lambda d=d: on_step(d)).pack(side="left")
+        ttk.Button(row, text="Reset", command=on_reset).pack(side="left", padx=4)
+        value = ttk.Label(row, text="")
+        value.pack(side="left", padx=8)
+        return value
+
+    def _plot_panel(self, parent: ttk.Frame) -> tuple[FigureCanvasTkAgg, NavigationToolbar2Tk]:
+        """A matplotlib figure inside the tab, with the zoom/pan toolbar under it."""
+        canvas = FigureCanvasTkAgg(Figure(figsize=(10, 6)), master=parent)
+        toolbar = NavigationToolbar2Tk(canvas, parent, pack_toolbar=False)
+        toolbar.pack(side="bottom", fill="x")
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+        return canvas, toolbar
+
+    def _build_a_tab(self, tabs: ttk.Notebook) -> None:
+        """Tab Phase A: tau_A and C_g of the withstand shot."""
+        tab = ttk.Frame(tabs, padding=8)
+        tabs.add(tab, text="Phase A (withstand)")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w")
+        ttk.Label(row, text="Plot").pack(side="left")
+        self.plot_a = ttk.Combobox(row, state="readonly", values=PLOTS_A, width=35)
+        self.plot_a.current(0)
+        self.plot_a.pack(side="left", padx=4)
+        self.plot_a.bind("<<ComboboxSelected>>", lambda e: self._draw_a(keep_view=False))
+        self.tau_a_label = self._adjuster(tab, "tau_A", TAU_STEPS_US, self._step_tau_a, self._reset_tau_a)
+        self.cg_label = self._adjuster(tab, "C_g", CG_STEPS_NF, self._step_cg, self._reset_cg)
+        self.canvas_a, self.toolbar_a = self._plot_panel(tab)
+
+    def _build_b_tab(self, tabs: ttk.Notebook) -> None:
+        """Tab Phase B: tau_B and amplitude of each breakdown shot."""
+        tab = ttk.Frame(tabs, padding=8)
+        tabs.add(tab, text="Phase B (breakdown)")
+        row = ttk.Frame(tab)
+        row.pack(anchor="w")
+        ttk.Label(row, text="Shot").pack(side="left")
+        self.shot_box = ttk.Combobox(row, state="readonly", width=14)
+        self.shot_box.pack(side="left", padx=4)
+        self.shot_box.bind("<<ComboboxSelected>>", lambda e: self._draw_b(keep_view=False))
+        ttk.Label(row, text="Plot").pack(side="left", padx=(16, 0))
+        self.plot_b = ttk.Combobox(row, state="readonly", values=PLOTS_B, width=25)
+        self.plot_b.current(0)
+        self.plot_b.pack(side="left", padx=4)
+        self.plot_b.bind("<<ComboboxSelected>>", lambda e: self._draw_b(keep_view=False))
+        self.tau_b_label = self._adjuster(tab, "tau_B", TAU_STEPS_US, self._step_tau_b, self._reset_tau_b)
+        self.amp_label = self._adjuster(tab, "Amplitude", AMPLITUDE_STEPS_KV, self._step_amplitude, self._reset_amplitude)
+        self.canvas_b, self.toolbar_b = self._plot_panel(tab)
+
+    # ----- errors and busy cursor -----
+
+    def _show_error(self, exc: type[BaseException], value: BaseException, tb: object) -> None:
+        """Show an error of any click in a message box; the full traceback goes to the console."""
+        traceback.print_exception(exc, value, tb)
+        self.root.config(cursor="")
+        messagebox.showerror("Error", f"{exc.__name__}: {value}")
+
+    def _busy(self, on: bool) -> None:
+        """Hourglass cursor while a slow step (Run, Save, Import) runs; the window does not respond meanwhile."""
+        self.root.config(cursor="watch" if on else "")
+        self.root.update_idletasks()  # show the cursor now, before the slow step starts
+
+    # ----- Data tab -----
+
+    def _ask_open_db(self) -> None:
+        """Choose an existing database file."""
+        path = filedialog.askopenfilename(title="Open database", filetypes=[("SQLite", "*.sqlite"), ("All files", "*")])
+        if path:
+            self._open_db(Path(path))
+
+    def _ask_new_db(self) -> None:
+        """Choose a name for a new, empty database file (then import a campaign into it)."""
+        path = filedialog.asksaveasfilename(title="New database", defaultextension=".sqlite",
+                                            filetypes=[("SQLite", "*.sqlite")])
+        if path:
+            self._open_db(Path(path))
+
+    def _open_db(self, path: Path) -> None:
+        """Connect to the database and list its campaigns."""
+        con = connect(path)
+        if self.con is not None:
+            self.con.close()
+        self.con = con
+        self.db_label.config(text=str(path))
+        self._fill_campaigns()
+
+    def _fill_campaigns(self) -> None:
+        """Fill the campaign list from the database and select the first campaign."""
+        campaigns = list_campaigns(self.con)
+        self.campaign_box.config(values=campaigns)
+        if campaigns:
+            self.campaign_box.current(0)
+        self._fill_shots()
+
+    def _fill_shots(self) -> None:
+        """Fill the withstand and breakdown lists of the chosen campaign; all breakdown shots selected."""
+        self.withstand_keys: list[tuple[str, int]] = []
+        self.breakdown_keys: list[tuple[str, int]] = []
+        if self.campaign_box.get():
+            for level, number, is_w in list_shots(self.con, self.campaign_box.get()):
+                (self.withstand_keys if is_w else self.breakdown_keys).append((level, number))
+        self.withstand_box.config(values=[_key(*k) for k in self.withstand_keys])
+        if self.withstand_keys:
+            self.withstand_box.current(0)
+        else:
+            self.withstand_box.set("")
+        self.shot_list.delete(0, "end")
+        for k in self.breakdown_keys:
+            self.shot_list.insert("end", _key(*k))
+        self.shot_list.select_set(0, "end")
+
+    def _import(self) -> None:
+        """Copy a campaign folder (raw CSVs, only read) into the open database, with the chosen polarity."""
+        if self.con is None:
+            raise ValueError("Open or create a database first")
+        folder = filedialog.askdirectory(title="Campaign folder (the raw CSVs are only read)")
+        if not folder:
+            return
+        self._busy(True)
+        new, skipped = import_campaign(self.con, Path(folder), int(self.polarity_box.get()))
+        self._busy(False)
+        self._fill_campaigns()
+        self.campaign_box.set(Path(folder).name)
+        self._fill_shots()
+        messagebox.showinfo("Import", f"Imported {new} new shots, skipped {skipped} already in the database")
+
+    def _run(self) -> None:
+        """Phase A once, then for each chosen breakdown shot Phase B and 3-4, with the automatic values."""
+        if self.con is None or not self.withstand_box.get():
+            raise ValueError("Open a database and choose a campaign with a withstand shot first")
+        chosen = [self.breakdown_keys[i] for i in self.shot_list.curselection()]
+        if not chosen:
+            raise ValueError("Choose at least one breakdown shot")
+        campaign = self.campaign_box.get()
+        polarity = campaign_polarity(self.con, campaign)
+        w_level, w_number = self.withstand_keys[self.withstand_box.current()]
+
+        self._busy(True)
+        t_w, ch_w = load_shot(self.con, campaign, w_level, w_number)
+        tau_a = align_withstand(t_w, ch_w, polarity)
+        w = process_withstand(t_w, ch_w, w_level, w_number, polarity, tau_a)
+        shots, failed = {}, []
+        for level, number in chosen:
+            t, channels = load_shot(self.con, campaign, level, number)
+            try:
+                amplitude, tau_b = align_breakdown(t, channels, level, polarity, w)
+                result = process_breakdown(t, channels, level, number, polarity, w, amplitude, tau_b)
+            except ValueError as e:  # e.g. no current peak: skip this shot, keep the others
+                failed.append(f"{_key(level, number)}: {e}")
+                continue
+            shots[_key(level, number)] = _Shot(level, number, t, channels, amplitude, tau_b, amplitude, tau_b, result)
+        self._busy(False)
+
+        # Only now replace the old results: a failed Run leaves them as they were.
+        self.campaign, self.polarity = campaign, polarity
+        self.w_raw = (t_w, ch_w, w_level, w_number)
+        self.w, self.tau_a_auto, self.c_g_auto, self.c_g = w, tau_a, w.c_g, None
+        self.shots = shots
+        self.shot_box.config(values=list(shots))
+        if shots:
+            self.shot_box.current(0)
+        self._refresh_table()
+        self._draw_a(keep_view=False)
+        self._draw_b(keep_view=False)
+        if failed:
+            messagebox.showwarning("Run", "Skipped:\n" + "\n".join(failed))
+
+    def _result(self, s: _Shot) -> Breakdown:
+        """The result of a shot with its current values; processed again only if something changed."""
+        if s.result is None:
+            s.result = self._process(s, s.amplitude, s.tau)
+        return s.result
+
+    def _process(self, s: _Shot, amplitude: float, tau_b: float) -> Breakdown:
+        """process_breakdown of one shot against the current withstand, for the given amplitude and tau_B."""
+        return process_breakdown(s.t, s.channels, s.level, s.number, self.polarity, self.w, amplitude, tau_b)
+
+    def _refresh_table(self) -> None:
+        """Show the withstand line and one table row per breakdown shot, with the current values."""
+        self.table.delete(*self.table.get_children())
+        w = self.w
+        if w is None:
+            return
+        self.w_label.config(text=(
+            f"Withstand {_key(w.level, w.shot)}: Up {w.up:.3f} kV, T1 {w.t1:.3f} μs, "
+            f"tau_A {w.tau:+.4f} μs{_manual(w.tau, self.tau_a_auto)}, C_g {w.c_g * 1000:.2f} pF{_manual(w.c_g, self.c_g_auto)}"
+        ))
+        self._busy(True)  # shots changed by tau_A or C_g are processed again here
+        for key, s in self.shots.items():
+            b = self._result(s)
+
+            def ev(name: str) -> str:
+                return f"{b.events[name]['t']:.4f}" if name in b.events else "-"
+
+            self.table.insert("", "end", values=(
+                key, f"{b.up:.3f}", f"{b.amplitude:.3f}{_manual(s.amplitude, s.amplitude_auto)}",
+                f"{b.tau:+.4f}{_manual(s.tau, s.tau_auto)}", "-" if b.t1 is None else f"{b.t1:.3f}",
+                ev("fj"), ev("Ip1"), ev("Ip2"), ev("li"),
+            ))
+        self._busy(False)
+
+    def _save(self) -> None:
+        """Store the withstand and all breakdown shots, with their current values, as one run (one transaction)."""
+        if self.w is None:
+            raise ValueError("Nothing to save: press Run first")
+        self._busy(True)
+        results = [self._result(s) for s in self.shots.values()]  # process changed shots before the transaction
+        with self.con:  # all or nothing
+            run_id = start_run(self.con, self.campaign, self.w.level, self.w.shot)
+            save_withstand(self.con, run_id, self.campaign, self.w)
+            for b in results:
+                save_breakdown(self.con, run_id, self.campaign, b)
+        self._busy(False)
+        messagebox.showinfo("Save", f"Stored as run {run_id}.\nShow it with: uv run arccharcalc show <database> {run_id}")
+
+    def _refresh_current_tab(self) -> None:
+        """Bring the tab just opened up to date (values may have changed on another tab)."""
+        tab = self.tabs.index("current")
+        if tab == 0:
+            self._refresh_table()
+        elif tab == 1:
+            self._draw_a(keep_view=True)
+        else:
+            self._draw_b(keep_view=True)
+
+    # ----- drawing -----
+
+    def _redraw(self, canvas: FigureCanvasTkAgg, toolbar: NavigationToolbar2Tk,
+                draw: Callable[[Figure], None], keep_view: bool) -> None:
+        """Draw again into the same figure; keep_view keeps the zoom of every axis (same plot, new value)."""
+        fig = canvas.figure
+        view = [(ax.get_xlim(), ax.get_ylim()) for ax in fig.axes]
+        draw(fig)
+        toolbar.update()  # forget the zoom history of the old axes...
+        toolbar.push_current()  # ...and make the full view of the new drawing the "Home" view
+        if keep_view and len(view) == len(fig.axes):
+            for ax, (x, y) in zip(fig.axes, view):
+                ax.set_xlim(x)
+                ax.set_ylim(y)
+        canvas.draw_idle()
+
+    def _draw_a(self, keep_view: bool) -> None:
+        """Phase A tab: values of tau_A, C_g and the chosen plot of the withstand."""
+        w = self.w
+        if w is None:
+            return
+        self.tau_a_label.config(text=f"{w.tau:+.4f} μs (auto {self.tau_a_auto:+.4f}){_manual(w.tau, self.tau_a_auto)}")
+        self.cg_label.config(text=f"{w.c_g * 1000:.2f} pF (auto {self.c_g_auto * 1000:.2f}){_manual(w.c_g, self.c_g_auto)}")
+
+        def draw(fig: Figure) -> None:
+            name = _key(w.level, w.shot)
+            if self.plot_a.get() == "Q-V (C_g)":
+                plot_qv(w.u, w.q, w.c_g, f"Q-V of withstand shot {name} (C4)", fig=fig)
+            else:  # as in report.plot_run
+                t_w = w.t_sync + w.tau
+                plot_waveform(w.t_sync, w.u, t_w, w.up * double_exp_pu(t_w),
+                              f"Withstand shot {name}, Up (kV): {w.up:.3f}, tau_A (us): {w.tau:+.4f}",
+                              label_1="Withstand", label_2="Double exponential", fig=fig)
+
+        self._redraw(self.canvas_a, self.toolbar_a, draw, keep_view)
+
+    def _draw_b(self, keep_view: bool) -> None:
+        """Phase B tab: values of tau_B, amplitude and the chosen plot of the chosen shot."""
+        if self.w is None or not self.shot_box.get():
+            return
+        s = self.shots[self.shot_box.get()]
+        b, w = self._result(s), self.w
+        self.tau_b_label.config(text=f"{s.tau:+.4f} μs (auto {s.tau_auto:+.4f}){_manual(s.tau, s.tau_auto)}")
+        self.amp_label.config(text=f"{s.amplitude:.2f} kV (auto {s.amplitude_auto:.2f}){_manual(s.amplitude, s.amplitude_auto)}")
+
+        def draw(fig: Figure) -> None:  # the same plots as report.plot_run
+            wf, name, kind = b.waveforms, f"breakdown shot {_key(b.level, b.shot)}", self.plot_b.get()
+            t_sync = wf["t_sync"]
+            if kind == "Voltage vs reference":
+                plot_waveform(t_sync, wf["u"], w.t_sync, b.amplitude * w.u / w.up,
+                              f"{name}, Up (kV): {b.up:.3f}, tau_B (us): {b.tau:+.4f}",
+                              label_1="Breakdown", label_2="Withstand (scaled)", fig=fig)
+            elif kind == "Events":
+                times = {n: ev["t"] for n, ev in b.events.items()}
+                plot_events(t_sync, wf["u"], wf["i_exc"], wf["q_exc"], wf["e_exc"], times, f"Events, {name}",
+                            window=(min(times.values()) - 0.5, max(times.values()) + 1.0), fig=fig)
+            elif kind == "I_exc vs I_c":
+                plot_waveform(t_sync, wf["i_exc"], t_sync, wf["i_c"], f"Discharge current, {name}",
+                              label_1="I_exc = I - I_c", label_2="I_c = C_g * dU_ref/dt", ylabel="Current (A)", fig=fig)
+            elif kind == "Q vs Q_g":
+                plot_waveform(t_sync, wf["q_c4"], t_sync, wf["q_g"], f"Charge, {name}",
+                              label_1="Q (C4)", label_2="Q_g = C_g * U_ref", ylabel="Charge (uC)", fig=fig)
+            elif kind == "Currents C4/C2":
+                plot_waveform(t_sync, wf["i_c4"], t_sync, wf["i_c2"], f"Currents, {name}",
+                              label_1="C4 (coarse)", label_2="C2 (fine)", ylabel="Current (A)", fig=fig)
+            else:
+                plot_current_voltage(t_sync, wf["i_c4"], wf["u"], name, i_label="Current C4", u_label="Voltage", fig=fig)
+
+        self._redraw(self.canvas_b, self.toolbar_b, draw, keep_view)
+
+    # ----- the arrow buttons: compute first, then store, so a failed step changes nothing -----
+
+    def _withstand(self, tau_a: float, c_g: float | None) -> Withstand:
+        """The withstand result for this tau_A, with C_g set by hand (or from the Q-V fit if None)."""
+        w = process_withstand(*self.w_raw, self.polarity, tau_a)  # *: unpack (t_w, ch_w, level, number) as arguments
+        return w if c_g is None else dataclasses.replace(w, c_g=c_g)
+
+    def _set_withstand(self, w: Withstand, c_g: float | None) -> None:
+        """Use a new withstand result. Every tau_B moves with tau_A, so each shot stays where it was on the
+        reference; every breakdown is processed again when next needed."""
+        shift = w.tau - self.w.tau
+        for s in self.shots.values():
+            s.tau += shift
+            s.tau_auto += shift  # the automatic tau_B against the moved reference
+            s.result = None
+        self.w, self.c_g = w, c_g
+        self._draw_a(keep_view=True)
+
+    def _step_tau_a(self, d: float) -> None:
+        if self.w is not None:
+            self._set_withstand(self._withstand(self.w.tau + d, self.c_g), self.c_g)
+
+    def _reset_tau_a(self) -> None:
+        if self.w is not None:
+            self._set_withstand(self._withstand(self.tau_a_auto, self.c_g), self.c_g)
+
+    def _step_cg(self, d: float) -> None:
+        if self.w is None:
+            return
+        c_g = self.w.c_g + d
+        if c_g <= 0:
+            raise ValueError("C_g must stay positive")
+        self._set_withstand(dataclasses.replace(self.w, c_g=c_g), c_g)
+
+    def _reset_cg(self) -> None:
+        if self.w is not None:
+            self._set_withstand(self._withstand(self.w.tau, None), None)
+
+    def _set_shot(self, amplitude: float, tau_b: float) -> None:
+        """Process the current shot with new values and show it."""
+        if self.w is None or not self.shot_box.get():
+            return
+        s = self.shots[self.shot_box.get()]
+        if amplitude <= 0:
+            raise ValueError("The amplitude must stay positive")
+        result = self._process(s, amplitude, tau_b)
+        s.amplitude, s.tau, s.result = amplitude, tau_b, result
+        self._draw_b(keep_view=True)
+
+    def _current(self) -> _Shot | None:
+        """The shot chosen on the Phase B tab (None before Run)."""
+        return self.shots.get(self.shot_box.get())
+
+    def _step_tau_b(self, d: float) -> None:
+        if (s := self._current()) is not None:  # `:=` assigns and tests in one expression
+            self._set_shot(s.amplitude, s.tau + d)
+
+    def _reset_tau_b(self) -> None:
+        if (s := self._current()) is not None:
+            self._set_shot(s.amplitude, s.tau_auto)
+
+    def _step_amplitude(self, d: float) -> None:
+        if (s := self._current()) is not None:
+            self._set_shot(s.amplitude + d, s.tau)
+
+    def _reset_amplitude(self) -> None:
+        if (s := self._current()) is not None:
+            self._set_shot(s.amplitude_auto, s.tau)
+
+
+def run(db: Path | None = None) -> None:
+    """Open the GUI window (optionally with a database already open) and wait until it is closed."""
+    root = tk.Tk()
+    root.geometry("1100x850")
+    App(root, db)
+    root.mainloop()
