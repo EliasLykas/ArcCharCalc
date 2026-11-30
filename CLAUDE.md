@@ -42,6 +42,8 @@ must reproduce its numbers. Thesis-wide rules: see `../CLAUDE.md`.
 - Never run `git commit` or `git push`. I do that myself. You may suggest a
   commit message (English, imperative, e.g. "Add CSV reader").
 - `git status`, `git diff` and `git log` are fine.
+- Background sessions work in a worktree and never commit there either. They end with the
+  `patch-for-main` skill: one patch, adapted to main as it is now, that I apply with `git apply`.
 
 ## Phase 2 conventions (agreed 2026-10-31, revised 2026-11-05, details in `plan/PLAN.md`)
 - `generator.py`: only the per-unit double exponential `double_exp_pu` (unit peak) from the equivalent R, C

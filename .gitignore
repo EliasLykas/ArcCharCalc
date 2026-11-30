@@ -12,8 +12,13 @@ wheels/
 # Windows
 desktop.ini
 
-# Plan and reports: local working notes, not versioned
-plan/
+# Reports and notes in plan/: local, not versioned; PLAN.md is versioned
+plan/*
+!plan/PLAN.md
 
 # Scratch files: local working notes, not versioned
 scratch/
+
+# Claude Code: worktrees of background sessions, local settings
+.claude/worktrees/
+.claude/settings.local.json
