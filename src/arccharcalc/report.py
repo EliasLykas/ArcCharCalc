@@ -8,7 +8,7 @@ import numpy as np
 from arccharcalc.features import front_time
 from arccharcalc.generator import double_exp_pu
 from arccharcalc.pipeline import Breakdown, Withstand
-from arccharcalc.plotting import plot_current_voltage, plot_events, plot_qv, plot_waveform
+from arccharcalc.plotting import plot_charges, plot_current_voltage, plot_events, plot_qv, plot_waveform
 
 # Columns of the exported CSV, in this order, with their units. Given explicitly, because the order of
 # the waveforms read from the database is not guaranteed.
@@ -77,8 +77,7 @@ def plot_run(w: Withstand, breakdowns: list[Breakdown]) -> None:
                     window=(min(times.values()) - 0.5, max(times.values()) + 1.0))
         """ plot_waveform(t_sync, wf["i_exc"], t_sync, wf["i_c"], f"Discharge current, {name}, on t_sync",
                       label_1="I_exc = I - I_c", label_2="I_c = C_g * dU_ref/dt", ylabel="Current (A)")
-        plot_waveform(t_sync, wf["q_c4"], t_sync, wf["q_g"], f"Charge, {name}, on t_sync",
-                      label_1="Q (C4)", label_2="Q_g = C_g * U_ref", ylabel="Charge (uC)") """
+        plot_charges(t_sync, wf["q_c4"], wf["q_g"], wf["q_exc"], f"Charge, {name}, on t_sync") """
     plt.show()
 
 

@@ -4,6 +4,14 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
 
+def _figure(fig: Figure | None, figsize: tuple[float, float]) -> Figure:
+    """Return a new pyplot figure if fig is None (CLI), else the given figure cleared (GUI redraw on the same canvas)."""
+    if fig is None:
+        return plt.figure(figsize=figsize)
+    fig.clear()
+    return fig
+
+
 def plot_waveform(
     t_1: np.ndarray,
     v_1: np.ndarray,
@@ -13,6 +21,7 @@ def plot_waveform(
     label_1: str = "1",
     label_2: str = "2",
     ylabel: str = "Amplitude (kV)",
+    fig: Figure | None = None,
 ) -> tuple[Figure, Axes]:
     """Plot two waveforms on the same axes, in different colours.
 
@@ -20,8 +29,10 @@ def plot_waveform(
     on different axes (e.g. withstand on t_w - tau_A, breakdown on t).
     Amplitudes are plotted as given, in the unit named by ylabel (default kV). The input arrays are not modified.
     The figure is not shown here: the caller calls plt.show() (see `report.plot_run`).
+    fig: draw into this figure (cleared first), e.g. one embedded in the GUI; None makes a new pyplot figure.
     """
-    fig, ax = plt.subplots(figsize=(10, 5))
+    fig = _figure(fig, (10, 5))
+    ax = fig.subplots()
     ax.plot(t_1, v_1 , color="C0", label=label_1)
     ax.plot(t_2, v_2 , color="C3", label=label_2)
     ax.set_title(title)
@@ -29,6 +40,34 @@ def plot_waveform(
     ax.set_ylabel(ylabel)
     ax.grid(True)
     ax.legend()
+    return fig, ax
+
+
+def plot_charges(
+    t: np.ndarray,
+    q: np.ndarray,
+    q_g: np.ndarray,
+    q_exc: np.ndarray,
+    title: str,
+    window: tuple[float, float] = (-0.5, 6.0),
+    fig: Figure | None = None,
+) -> tuple[Figure, Axes]:
+    """Plot Q (C4), Q_g = C_g * U_ref and Q_exc = Q - Q_g (μC) on one time axis t (μs, e.g. t_sync).
+
+    The view starts zoomed on `window` (μs), with the y axis up to 1.2 * max(Q_g) and down to the lowest
+    value inside the window (or 0), because after breakdown Q_exc grows to ~1000 times Q_g.
+    Not shown here, and `fig` as in plot_waveform.
+    """
+    fig, ax = plot_waveform(t, q, t, q_g, title, label_1="Q (C4)", label_2="Q_g = C_g * U_ref",
+                            ylabel="Charge (uC)", fig=fig)
+    ax.plot(t, q_exc, color="C2", label="Q_exc = Q - Q_g")
+    ax.legend()
+    lo, hi = window
+    inside = (t >= lo) & (t <= hi)
+    y = np.concatenate([x[inside] for x in (q, q_g, q_exc)])
+    top = 1.2 * q_g.max()
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(min(y.min(), 0.0) - 0.05 * top, top)
     return fig, ax
 
 
@@ -41,16 +80,18 @@ def plot_events(
     events: dict[str, float],
     title: str,
     window: tuple[float, float],
+    fig: Figure | None = None,
 ) -> tuple[Figure, tuple[Axes, Axes]]:
     """Plot U and I (top), Q and E (bottom) around the events, like Figs 3.4-3.5 of Angeli-Knai (2022).
 
     All waveforms share t (μs, e.g. t_sync). events maps a name (e.g. "fj") to its time (μs):
     each gets a dashed vertical line and a dot on every curve. Only `window` (μs) is shown and
-    each y axis is scaled to the data inside it. Not shown here, like plot_waveform.
+    each y axis is scaled to the data inside it. Not shown here, and `fig` as in plot_waveform.
     """
     lo, hi = window
     inside = (t >= lo) & (t <= hi)
-    fig, (ax_u, ax_q) = plt.subplots(2, 1, sharex=True, figsize=(10, 8))
+    fig = _figure(fig, (10, 8))
+    ax_u, ax_q = fig.subplots(2, 1, sharex=True)
     curves = [
         (ax_u, u, "C0", "U (kV)"),
         (ax_u.twinx(), i, "C3", "I_exc (A)"),  # twinx: second y axis on the right
@@ -83,13 +124,15 @@ def plot_current_voltage(
     title: str,
     i_label: str = "Current",
     u_label: str = "Voltage",
+    fig: Figure | None = None,
 ) -> tuple[Figure, Axes, Axes]:
     """Plot current (left axis, A) and voltage (right axis, kV) on one time axis (µs).
 
     Both waveforms share t (e.g. t_sync); each y axis has its own scale.
-    Returns (fig, ax_i, ax_u). Not shown here, like plot_waveform.
+    Returns (fig, ax_i, ax_u). Not shown here, and `fig` as in plot_waveform.
     """
-    fig, ax_i = plt.subplots(figsize=(10, 5))
+    fig = _figure(fig, (10, 5))
+    ax_i = fig.subplots()
     ax_u = ax_i.twinx()  # second y axis on the right, same x axis
     line_i = ax_i.plot(t, i, color="C0", label=i_label)
     line_u = ax_u.plot(t, u, color="C3", label=u_label)
@@ -110,16 +153,17 @@ def plot_current_voltage(
     return fig, ax_i, ax_u
 
 
-def plot_qv(u: np.ndarray, q: np.ndarray, c_g: float, title: str) -> tuple[Figure, Axes]:
+def plot_qv(u: np.ndarray, q: np.ndarray, c_g: float, title: str, fig: Figure | None = None) -> tuple[Figure, Axes]:
     """Plot the Q-V curve of the withstand shot and the fitted line Q = C_g * U, to check C_g by eye.
 
     u (kV, positive) and q (μC) on the same samples; c_g in nF (μC/kV = nF).
     The fit window of `process_withstand` ends at the first sample at 90 % of Up: those samples are drawn
     in colour, the rest (peak and tail) in grey. Samples before the onset sit at the origin, so they need no mask.
-    Not shown here, like plot_waveform.
+    Not shown here, and `fig` as in plot_waveform.
     """
     k90 = np.argmax(u >= 0.9 * u.max())  # first sample at 90 %, as in process_withstand
-    fig, ax = plt.subplots(figsize=(7, 6))
+    fig = _figure(fig, (7, 6))
+    ax = fig.subplots()
     ax.plot(u[k90:], q[k90:], color="0.6", label="Rest of the shot")
     ax.plot(u[: k90 + 1], q[: k90 + 1], color="C0", label="Fit window (front, to 90 % of Up)")
     u_line = np.array([0.0, u.max()])
