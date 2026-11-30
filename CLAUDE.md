@@ -53,7 +53,8 @@ must reproduce its numbers. Thesis-wide rules: see `../CLAUDE.md`.
 - Matching shifts the MEASURED time by τ onto a FIXED reference given as samples (`match` in `reference.py`,
   shared by Phase A and B). Window = measured front, 30% → 90% of the reference peak (or the measured max).
 - The name `reference.py` is kept for the future time-fitting (matching) module.
-- τ is not the `t_start` of the charge.
+- Charge and energy are integrated from t_sync = 0 (decision 2026-11-30): on the t_sync axis, in both
+  withstand (C_g fit window too) and breakdown. Not from the onset, not from the oscilloscope's t = 0.
 - Phase A done. Phase B (2026-11-10, in progress): reference = measured withstand on its t_sync axis (t_w − τ_A),
   scaled by `breakdown_amplitude` (measured peak, or Up_w·level/level_w if the shot is > 2 % below it).
 
