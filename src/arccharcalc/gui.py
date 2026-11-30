@@ -13,7 +13,9 @@ from typing import Callable
 
 import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.backend_bases import MouseEvent
 from matplotlib.figure import Figure
+from matplotlib.widgets import MultiCursor
 
 from arccharcalc.db import (
     campaign_polarity,
@@ -35,7 +37,7 @@ from arccharcalc.pipeline import (
     process_breakdown,
     process_withstand,
 )
-from arccharcalc.plotting import plot_current_voltage, plot_events, plot_qv, plot_waveform
+from arccharcalc.plotting import plot_charges, plot_current_voltage, plot_events, plot_qv, plot_waveform
 
 # Steps of the arrow buttons, (small, large): tau in μs (0.001 μs = 1 ns = one sample), C_g in nF, amplitude in kV.
 TAU_STEPS_US = (0.001, 0.01)
@@ -59,6 +61,17 @@ class _Shot:
     amplitude: float  # kV, current value (automatic or set by hand)
     tau: float  # μs, current tau_B
     result: Breakdown | None  # None: a value it depends on has changed, process again before use
+
+
+@dataclass
+class _Cursor:
+    """The moving time cursor of one plot panel: on/off switch, label with the values, and the line drawer."""
+
+    on: tk.BooleanVar
+    label: ttk.Label
+    lines: MultiCursor | None = None  # made again after every drawing (the axes are new)
+    fixed: tuple[float, str] | None = None  # (x, x-axis label) where a click fixed the cursor; None = follows the mouse
+    marks: list = dataclasses.field(default_factory=list)  # the fixed vertical lines, one per axis
 
 
 def _key(level: str, number: int) -> str:
@@ -158,8 +171,10 @@ class App:
     def _adjuster(
         self, parent: ttk.Frame, label: str, steps: tuple[float, float],
         on_step: Callable[[float], None], on_reset: Callable[[], None],
+        on_set: Callable[[float], None], unit: str,
     ) -> ttk.Label:
-        """One row "label ◀◀ ◀ ▶ ▶▶ Reset value"; returns the label that shows the value."""
+        """One row "label ◀◀ ◀ ▶ ▶▶ Reset [entry] unit Set value"; returns the label that shows the value.
+        The entry takes a value typed in `unit` (Enter or Set); a comma is read as the decimal point."""
         row = ttk.Frame(parent)
         row.pack(anchor="w", pady=2)
         ttk.Label(row, text=label, width=12).pack(side="left")
@@ -168,17 +183,88 @@ class App:
             # d=d: the lambda keeps this loop's d (a bare d would be the last value of the loop for all buttons)
             ttk.Button(row, text=text, width=3, command=lambda d=d: on_step(d)).pack(side="left")
         ttk.Button(row, text="Reset", command=on_reset).pack(side="left", padx=4)
+        entry = ttk.Entry(row, width=10)
+        entry.pack(side="left")
+        ttk.Label(row, text=unit).pack(side="left", padx=(2, 4))
+
+        def typed() -> None:  # not a number: ValueError, shown in a message box
+            on_set(float(entry.get().replace(",", ".")))
+
+        entry.bind("<Return>", lambda e: typed())
+        ttk.Button(row, text="Set", width=4, command=typed).pack(side="left")
         value = ttk.Label(row, text="")
         value.pack(side="left", padx=8)
         return value
 
-    def _plot_panel(self, parent: ttk.Frame) -> tuple[FigureCanvasTkAgg, NavigationToolbar2Tk]:
-        """A matplotlib figure inside the tab, with the zoom/pan toolbar under it."""
+    def _plot_panel(self, parent: ttk.Frame) -> tuple[FigureCanvasTkAgg, NavigationToolbar2Tk, _Cursor]:
+        """A matplotlib figure inside the tab, with the cursor switch and the zoom/pan toolbar under it."""
         canvas = FigureCanvasTkAgg(Figure(figsize=(10, 6)), master=parent)
+        row = ttk.Frame(parent)
+        row.pack(side="bottom", fill="x")
+        cursor = _Cursor(tk.BooleanVar(value=False), ttk.Label(row, text=""))
+        ttk.Checkbutton(row, text="Cursor (click: fix / release)", variable=cursor.on,
+                        command=lambda: self._attach_cursor(canvas, cursor)).pack(side="left")
+        cursor.label.pack(side="left", padx=8)
         toolbar = NavigationToolbar2Tk(canvas, parent, pack_toolbar=False)
         toolbar.pack(side="bottom", fill="x")
         canvas.get_tk_widget().pack(fill="both", expand=True)
-        return canvas, toolbar
+        canvas.mpl_connect("motion_notify_event", lambda e: self._cursor_values(e, cursor))
+        canvas.mpl_connect("button_press_event", lambda e: self._cursor_click(e, canvas, toolbar, cursor))
+        return canvas, toolbar, cursor
+
+    def _cursor_click(self, event: MouseEvent, canvas: FigureCanvasTkAgg, toolbar: NavigationToolbar2Tk,
+                      cursor: _Cursor) -> None:
+        """Left click on a plot fixes the cursor at the x of the click; the next left click releases it."""
+        if cursor.lines is None or event.inaxes is None or event.button != 1 or toolbar.mode != "":
+            return  # toolbar.mode != "": zoom or pan is on, the click belongs to the toolbar
+        cursor.fixed = None if cursor.fixed is not None else (event.xdata, event.inaxes.get_xlabel())
+        self._attach_cursor(canvas, cursor)
+
+    def _attach_cursor(self, canvas: FigureCanvasTkAgg, cursor: _Cursor) -> None:
+        """Remove the old cursor line and, if the switch is on, put a new one on every axis of the figure."""
+        if cursor.lines is not None:
+            cursor.lines.disconnect()
+            for line in cursor.lines.vlines:
+                if line.axes is not None:  # still in the figure (fig.clear() already removed it on a redraw)
+                    line.remove()
+            cursor.lines = None
+        for mark in cursor.marks:
+            if mark.axes is not None:
+                mark.remove()
+        cursor.marks = []
+        cursor.label.config(text="")
+        if not cursor.on.get():
+            cursor.fixed = None
+        if cursor.on.get() and canvas.figure.axes:
+            # useblit: move only the line, do not redraw the 50 000-point curves at every mouse move
+            cursor.lines = MultiCursor(None, canvas.figure.axes, useblit=True, horizOn=False, color="k", lw=0.8)
+            if cursor.fixed is not None:
+                x, xlabel = cursor.fixed
+                cursor.lines.active = False  # the moving line stops following the mouse
+                cursor.marks = [ax.axvline(x, color="k", lw=0.8) for ax in canvas.figure.axes]
+                cursor.label.config(text="Fixed: " + self._values_at(canvas.figure, x, xlabel))
+        canvas.draw_idle()
+
+    def _cursor_values(self, event: MouseEvent, cursor: _Cursor) -> None:
+        """Show the value of every curve of the figure at the x (time) of the mouse, unless the cursor is fixed."""
+        if cursor.lines is None or cursor.fixed is not None or event.inaxes is None:
+            return
+        cursor.label.config(text=self._values_at(event.canvas.figure, event.xdata, event.inaxes.get_xlabel()))
+
+    def _values_at(self, fig: Figure, x: float, xlabel: str) -> str:
+        """The value of every curve of the figure at x, as one line of text."""
+        parts = [f"{xlabel or 'x'} = {x:.4f}"]
+        for ax in fig.axes:
+            for line in ax.get_lines():
+                xd, yd = np.asarray(line.get_xdata()), np.asarray(line.get_ydata())
+                # only curves along x: no markers (events), no vertical lines, x inside the curve
+                if line.get_linestyle() == "None" or len(xd) < 3 or not xd[0] <= x <= xd[-1]:
+                    continue
+                name = line.get_label()
+                if name.startswith("_"):  # no legend label (Events plot): use the y-axis label
+                    name = ax.get_ylabel()
+                parts.append(f"{name}: {np.interp(x, xd, yd):.4g}")
+        return "   ".join(parts)
 
     def _build_a_tab(self, tabs: ttk.Notebook) -> None:
         """Tab Phase A: tau_A and C_g of the withstand shot."""
@@ -191,9 +277,11 @@ class App:
         self.plot_a.current(0)
         self.plot_a.pack(side="left", padx=4)
         self.plot_a.bind("<<ComboboxSelected>>", lambda e: self._draw_a(keep_view=False))
-        self.tau_a_label = self._adjuster(tab, "tau_A", TAU_STEPS_US, self._step_tau_a, self._reset_tau_a)
-        self.cg_label = self._adjuster(tab, "C_g", CG_STEPS_NF, self._step_cg, self._reset_cg)
-        self.canvas_a, self.toolbar_a = self._plot_panel(tab)
+        self.tau_a_label = self._adjuster(tab, "tau_A", TAU_STEPS_US, self._step_tau_a, self._reset_tau_a,
+                                          self._set_tau_a, "μs")
+        self.cg_label = self._adjuster(tab, "C_g", CG_STEPS_NF, self._step_cg, self._reset_cg,
+                                       lambda v: self._set_cg(v / 1000), "pF")  # typed in pF, kept in nF
+        self.canvas_a, self.toolbar_a, self.cursor_a = self._plot_panel(tab)
 
     def _build_b_tab(self, tabs: ttk.Notebook) -> None:
         """Tab Phase B: tau_B and amplitude of each breakdown shot."""
@@ -210,9 +298,11 @@ class App:
         self.plot_b.current(0)
         self.plot_b.pack(side="left", padx=4)
         self.plot_b.bind("<<ComboboxSelected>>", lambda e: self._draw_b(keep_view=False))
-        self.tau_b_label = self._adjuster(tab, "tau_B", TAU_STEPS_US, self._step_tau_b, self._reset_tau_b)
-        self.amp_label = self._adjuster(tab, "Amplitude", AMPLITUDE_STEPS_KV, self._step_amplitude, self._reset_amplitude)
-        self.canvas_b, self.toolbar_b = self._plot_panel(tab)
+        self.tau_b_label = self._adjuster(tab, "tau_B", TAU_STEPS_US, self._step_tau_b, self._reset_tau_b,
+                                          self._set_tau_b, "μs")
+        self.amp_label = self._adjuster(tab, "Amplitude", AMPLITUDE_STEPS_KV, self._step_amplitude,
+                                        self._reset_amplitude, self._set_amplitude, "kV")
+        self.canvas_b, self.toolbar_b, self.cursor_b = self._plot_panel(tab)
 
     # ----- errors and busy cursor -----
 
@@ -392,7 +482,7 @@ class App:
 
     # ----- drawing -----
 
-    def _redraw(self, canvas: FigureCanvasTkAgg, toolbar: NavigationToolbar2Tk,
+    def _redraw(self, canvas: FigureCanvasTkAgg, toolbar: NavigationToolbar2Tk, cursor: _Cursor,
                 draw: Callable[[Figure], None], keep_view: bool) -> None:
         """Draw again into the same figure; keep_view keeps the zoom of every axis (same plot, new value)."""
         fig = canvas.figure
@@ -404,7 +494,9 @@ class App:
             for ax, (x, y) in zip(fig.axes, view):
                 ax.set_xlim(x)
                 ax.set_ylim(y)
-        canvas.draw_idle()
+        if not keep_view:
+            cursor.fixed = None  # another plot or shot: the fixed x may mean nothing there
+        self._attach_cursor(canvas, cursor)  # the cursor on the new axes; also draws the canvas
 
     def _draw_a(self, keep_view: bool) -> None:
         """Phase A tab: values of tau_A, C_g and the chosen plot of the withstand."""
@@ -424,7 +516,7 @@ class App:
                               f"Withstand shot {name}, Up (kV): {w.up:.3f}, tau_A (us): {w.tau:+.4f}",
                               label_1="Withstand", label_2="Double exponential", fig=fig)
 
-        self._redraw(self.canvas_a, self.toolbar_a, draw, keep_view)
+        self._redraw(self.canvas_a, self.toolbar_a, self.cursor_a, draw, keep_view)
 
     def _draw_b(self, keep_view: bool) -> None:
         """Phase B tab: values of tau_B, amplitude and the chosen plot of the chosen shot."""
@@ -450,15 +542,14 @@ class App:
                 plot_waveform(t_sync, wf["i_exc"], t_sync, wf["i_c"], f"Discharge current, {name}",
                               label_1="I_exc = I - I_c", label_2="I_c = C_g * dU_ref/dt", ylabel="Current (A)", fig=fig)
             elif kind == "Q vs Q_g":
-                plot_waveform(t_sync, wf["q_c4"], t_sync, wf["q_g"], f"Charge, {name}",
-                              label_1="Q (C4)", label_2="Q_g = C_g * U_ref", ylabel="Charge (uC)", fig=fig)
+                plot_charges(t_sync, wf["q_c4"], wf["q_g"], wf["q_exc"], f"Charge, {name}", fig=fig)
             elif kind == "Currents C4/C2":
                 plot_waveform(t_sync, wf["i_c4"], t_sync, wf["i_c2"], f"Currents, {name}",
                               label_1="C4 (coarse)", label_2="C2 (fine)", ylabel="Current (A)", fig=fig)
             else:
                 plot_current_voltage(t_sync, wf["i_c4"], wf["u"], name, i_label="Current C4", u_label="Voltage", fig=fig)
 
-        self._redraw(self.canvas_b, self.toolbar_b, draw, keep_view)
+        self._redraw(self.canvas_b, self.toolbar_b, self.cursor_b, draw, keep_view)
 
     # ----- the arrow buttons: compute first, then store, so a failed step changes nothing -----
 
@@ -482,14 +573,22 @@ class App:
         if self.w is not None:
             self._set_withstand(self._withstand(self.w.tau + d, self.c_g), self.c_g)
 
+    def _set_tau_a(self, tau_a: float) -> None:
+        if self.w is not None:
+            self._set_withstand(self._withstand(tau_a, self.c_g), self.c_g)
+
     def _reset_tau_a(self) -> None:
         if self.w is not None:
             self._set_withstand(self._withstand(self.tau_a_auto, self.c_g), self.c_g)
 
     def _step_cg(self, d: float) -> None:
+        if self.w is not None:
+            self._set_cg(self.w.c_g + d)
+
+    def _set_cg(self, c_g: float) -> None:
+        """C_g in nF, set by hand."""
         if self.w is None:
             return
-        c_g = self.w.c_g + d
         if c_g <= 0:
             raise ValueError("C_g must stay positive")
         self._set_withstand(dataclasses.replace(self.w, c_g=c_g), c_g)
@@ -517,6 +616,10 @@ class App:
         if (s := self._current()) is not None:  # `:=` assigns and tests in one expression
             self._set_shot(s.amplitude, s.tau + d)
 
+    def _set_tau_b(self, tau_b: float) -> None:
+        if (s := self._current()) is not None:
+            self._set_shot(s.amplitude, tau_b)
+
     def _reset_tau_b(self) -> None:
         if (s := self._current()) is not None:
             self._set_shot(s.amplitude, s.tau_auto)
@@ -524,6 +627,10 @@ class App:
     def _step_amplitude(self, d: float) -> None:
         if (s := self._current()) is not None:
             self._set_shot(s.amplitude + d, s.tau)
+
+    def _set_amplitude(self, amplitude: float) -> None:
+        if (s := self._current()) is not None:
+            self._set_shot(amplitude, s.tau)
 
     def _reset_amplitude(self) -> None:
         if (s := self._current()) is not None:
