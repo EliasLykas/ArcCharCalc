@@ -76,6 +76,8 @@ def t_final_jump(t: np.ndarray, i: np.ndarray, k_peak: int) -> float:
     dt = t[1] - t[0]
     n = int(round(FJ_WINDOW_US / dt)) | 1  # odd window length, in samples
     didt = savgol_filter(i, n, FJ_ORDER, deriv=1, delta=dt)
+    # Alternative under comparison (2026-11-28, see PLAN): central difference, no smoothing.
+    # didt = np.gradient(i, t)
     lo = np.searchsorted(t, FJ_SEARCH_FROM_US)
     if lo >= k_peak:
         raise ValueError("The current peak comes before the search start of the final jump")
@@ -93,6 +95,14 @@ def t_steady_rise(t: np.ndarray, i: np.ndarray, k_end: int) -> float | None:
     n = int(round(LI_WINDOW_US / dt)) | 1  # odd window length, in samples
     didt = savgol_filter(i, n, FJ_ORDER, deriv=1, delta=dt)
     lo = np.searchsorted(t, LI_SEARCH_FROM_US)
+    # Alternative under comparison (2026-11-28, see PLAN): li = start of the 0.5 us window with the largest
+    # mean slope (i[k+n] - i[k]) / (n dt) inside the same search range.
+    # n = int(round(0.5 / dt))
+    # seg = i[lo : k_end + 1]
+    # if len(seg) <= n:  # search range shorter than the window
+    #     return None
+    # s = (seg[n:] - seg[:-n]) / (n * dt)  # mean di/dt of every window [k, k+n]
+    # return float(t[lo + np.argmax(s)])
     not_rising = np.flatnonzero(didt[lo:k_end] <= 0)
     if len(not_rising) == 0 or not_rising[-1] == k_end - lo - 1:
         return None
