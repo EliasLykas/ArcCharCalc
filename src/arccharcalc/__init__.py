@@ -21,7 +21,7 @@ USAGE = ("usage: arccharcalc <database file> <campaign> <level> <shot> <withstan
          "   or: arccharcalc gui [database file]\n"
          "   or: arccharcalc import <database file> <campaign folder> <polarity>\n"
          "   or: arccharcalc show <database file> <run id>\n"
-         "   or: arccharcalc export <database file> <run id> <output folder>")
+         "   or: arccharcalc export <database file> <run id> <output folder> [csv|xlsx]")
 
 
 def _open_existing(db_file: str) -> sqlite3.Connection:
@@ -50,6 +50,8 @@ def main() -> None:
     #   arccharcalc show ../results/arccharcalc.sqlite 1
     # Write the computed waveforms of a stored run to CSV, one file per shot (for checks in Excel):
     #   arccharcalc export ../results/arccharcalc.sqlite 1 ../results/csv
+    # or all shots of the run in one .xlsx with Excel charts (temporary, see xlsx_export.py):
+    #   arccharcalc export ../results/arccharcalc.sqlite 1 ../results/xlsx xlsx
 
     if len(sys.argv) > 1 and sys.argv[1] == "import":
         if len(sys.argv) < 5:
@@ -75,10 +77,19 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "export":
         if len(sys.argv) < 5:
             raise ValueError(USAGE)
+        fmt = sys.argv[5] if len(sys.argv) > 5 else "csv"
+        if fmt not in ("csv", "xlsx"):
+            raise ValueError(USAGE)
         con = _open_existing(sys.argv[2])
         run_id = int(sys.argv[3])
-        paths = export_csv(load_withstand(con, run_id), load_breakdowns(con, run_id), Path(sys.argv[4]), run_id)
+        w, breakdowns = load_withstand(con, run_id), load_breakdowns(con, run_id)
         con.close()
+        if fmt == "xlsx":
+            from arccharcalc.xlsx_export import export_xlsx  # imported here: openpyxl is only a dev dependency
+
+            paths = [export_xlsx(w, breakdowns, Path(sys.argv[4]), run_id)]
+        else:
+            paths = export_csv(w, breakdowns, Path(sys.argv[4]), run_id)
         for p in paths:
             print(f"Wrote {p}")
         return
