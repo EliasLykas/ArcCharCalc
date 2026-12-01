@@ -60,7 +60,7 @@ def plot_run(w: Withstand, breakdowns: list[Breakdown]) -> None:
                   "in reference to a perfect double exponential", label_1="Withstand", label_2="Double exponential")
  """
     if w.q is not None:  # runs stored before 2026-11-27 have no withstand charge
-        plot_qv(w.u, w.q, w.c_g, f"Q-V of withstand shot {w.level}kV/{w.shot} (C4)")
+        plot_qv(w.t_sync, w.u, w.q, w.c_g, f"Q-V of withstand shot {w.level}kV/{w.shot} (C4)")
     for b in breakdowns:
         wf, name = b.waveforms, f"breakdown shot {b.level}kV/{b.shot}"
         t_sync = wf["t_sync"]

@@ -40,6 +40,7 @@ def _show_run(con: sqlite3.Connection, run_id: int) -> None:
 
 
 def main() -> None:
+    """Command line entry point (`uv run arccharcalc ...`): import, process, gui, show or export, from sys.argv."""
     # Copy a campaign into the database (the raw CSVs are only read here):
     #   arccharcalc import ../results/arccharcalc.sqlite ../data/raw/2024-04-15_56-1-2sheds_LI-1.2-50_pos +1
     # Process one breakdown shot against the withstand shot of the same campaign (all 6 arguments required):

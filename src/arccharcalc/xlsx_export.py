@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from openpyxl import Workbook
 from openpyxl.chart import Reference, ScatterChart, Series
+from openpyxl.worksheet._write_only import WriteOnlyWorksheet  # the sheet type of Workbook(write_only=True)
 
 from arccharcalc.generator import double_exp_pu
 from arccharcalc.pipeline import Breakdown, Withstand
@@ -16,7 +17,7 @@ EVENT_VALUES = {"t": "us", "u": "kV", "i_exc": "A", "q_exc": "uC", "e_exc": "mJ"
 CHART_ROWS = 22  # rows between the top-left corners of two charts on a sheet
 
 
-def _write_columns(ws, columns: dict[str, np.ndarray]) -> int:
+def _write_columns(ws: WriteOnlyWorksheet, columns: dict[str, np.ndarray]) -> int:
     """Write a header row and the columns (may differ in length, short ones end in empty cells); return the row count."""
     ws.append(list(columns))
     arrays = [np.asarray(x, dtype=float).tolist() for x in columns.values()]  # Python floats: exact and fast to write
@@ -26,7 +27,7 @@ def _write_columns(ws, columns: dict[str, np.ndarray]) -> int:
     return n
 
 
-def _series(ws, x_col: int, y_col: int, first: int, last: int, title: str) -> Series:
+def _series(ws: WriteOnlyWorksheet, x_col: int, y_col: int, first: int, last: int, title: str) -> Series:
     """A line (no markers) of column y_col against column x_col, rows first..last (1-based, header is row 1)."""
     s = Series(Reference(ws, min_col=y_col, min_row=first, max_row=last),
                Reference(ws, min_col=x_col, min_row=first, max_row=last), title=title)
@@ -57,7 +58,7 @@ def _with_right_axis(left: ScatterChart, y_title: str, series: list[Series]) -> 
     return left
 
 
-def _place(ws, charts: list[ScatterChart], col: str) -> None:
+def _place(ws: WriteOnlyWorksheet, charts: list[ScatterChart], col: str) -> None:
     """Put the charts one under the other, starting at column col, right of the data."""
     for k, c in enumerate(charts):
         ws.add_chart(c, f"{col}{2 + CHART_ROWS * k}")
@@ -114,6 +115,7 @@ def _breakdown_sheet(wb: Workbook, w: Withstand, b: Breakdown) -> None:
     col = {name.split(" (")[0]: k + 1 for k, name in enumerate(columns)}  # column number of each waveform, 1-based
 
     def line(y: str, title: str, x: str = "t_sync") -> Series:
+        """Waveform column y against column x (default t_sync), over all sample rows of this sheet."""
         return _series(ws, col[x], col[y], 2, last, title)
 
     name = f"breakdown shot {b.level}kV/{b.shot}"

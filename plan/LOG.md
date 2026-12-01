@@ -393,6 +393,18 @@
   Έλεγχος: μόνο ανάγνωση κώδικα (`db.import_campaign`, `io_lecroy.read_shot`, `gui.py`, `pipeline.py`)· το GUI δεν ανοίχτηκε.
   Προστέθηκε (αίτημα χρήστη) αναλυτικός οδηγός εγκατάστασης από το GitHub (§1: git, uv, clone ή ZIP, φάκελοι `data/`, `results/` δίπλα στο repo, `uv sync`, πρώτη εκκίνηση,
   ενημέρωση, συχνά σφάλματα). Δεν δοκιμάστηκε σε καθαρό υπολογιστή.
+- ✅ **2026-12-01: διορθώσεις από code review** (background session, patch `review-fixes`, ΜΗ committed). Ο χρήστης ζήτησε όλα εκτός από τα #1 (offset του Q_εκκ/C_g στο t_sync = 0,
+  θέλει απόφαση μεθόδου), #6 (ταυτότητα shot στη βάση χωρίς φάκελο) και #9 (`-dirty` από αλλαγές στο `plan/`). Έγιναν:
+  - #2 `gui.py` `_run`: `shot_box.set("")` όταν δεν πέτυχε κανένα shot (αλλιώς KeyError στη Phase B με το κλειδί του παλιού run).
+  - #3 νέο `features.cg_fit_window(t_sync, u)`: η μάσκα του fit του C_g σε ένα σημείο (χρήση από `process_withstand` και `plot_qv`)· `ValueError` αν < 2 δείγματα (π.χ. τ_A = 3 µs αντί 0,2).
+  - #4 `pipeline.py` li: το όριο 95 % του C2 ψάχνεται μόνο από `LI_SEARCH_FROM_US` (όχι στο μέτωπο)· αν δεν φτάνει, τέλος = τέλος καταγραφής (περιορίζει το fj).
+  - #5 `processing.offset_window_end`: `ValueError` αν πριν το παράθυρο υπάρχουν < `ONSET_SAMPLES` (20) δείγματα (αλλιώς NaN σε όλο το κύμα).
+  - #7 `gui.py` `_withstand`: ενημερώνει το `c_g_auto` (το αυτόματο C_g αλλάζει με το τ_A), αλλιώς το `*` έδειχνε C_g «με το χέρι».
+  - #8 `plot_qv(t_sync, u, q, c_g, ...)`: χρωματίζει μόνο το πραγματικό παράθυρο του fit (t_sync ≥ 0)· νέο πρώτο όρισμα και στους καλούντες (`report.py`, `gui.py`).
+  - #10 docstrings: `main()`, handlers `_step_*/_set_*/_reset_*` του GUI, `ev`, `line`· type hint `WriteOnlyWorksheet` στο `xlsx_export.py`.
+  Έλεγχος: όλα τα campaigns της `../results/arccharcalc.sqlite` (αντοχή 11/0 + 9 διασπάσεις) με τον παλιό κώδικα (main) και τον νέο: τ_A, C_g, πλάτος, τ_B και t, U, I_εκκ, Q_εκκ, E_εκκ
+  των li, fj, Ip1, Ip2 **ταυτόσημα** (diff κενό). Guards: τ_A = 3 µs → ValueError (#3)· συνθετικό βήμα στα 0,15 µs → ValueError (#5)· `plot_qv` σχεδιάζει (Agg).
+  Δεν ελέγχθηκαν με κλικ στο GUI τα #2, #7. Scripts στο tmp της session (όχι στο repo).
 
 ## Παράρτημα: αρχικό πλάνο (αυτούσιο από το παλιό PLAN, 2026-12-01)
 

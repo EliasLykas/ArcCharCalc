@@ -5,7 +5,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from arccharcalc.features import LI_C2_CEILING, cg_qv, current_peaks, front_time, t_final_jump, t_steady_rise
+from arccharcalc.features import (
+    LI_C2_CEILING,
+    LI_SEARCH_FROM_US,
+    cg_fit_window,
+    cg_qv,
+    current_peaks,
+    front_time,
+    t_final_jump,
+    t_steady_rise,
+)
 from arccharcalc.generator import double_exp_pu
 from arccharcalc.processing import (
     capacitive_current_a,
@@ -81,9 +90,8 @@ def process_withstand(
     t_w_sync = t_w - tau_a  # align the withstand on its own t_sync axis
 
     # Geometric capacitance C_g: Q = C_g * U on the withstand front, from t_sync = 0 (start of the reference) to the
-    # first 90 % of Up. Before t_sync = 0 the front deviates from the double exponential (decision 2026-11-30).
-    k90 = np.argmax(u_w >= 0.9 * up_w)  # first sample at 90 %
-    front_w = (t_w_sync >= 0) & (np.arange(len(t_w_sync)) <= k90)  # boolean mask of the fit window
+    # first 90 % of Up (cg_fit_window).
+    front_w = cg_fit_window(t_w_sync, u_w)  # boolean mask of the fit window
     # Only C4: C2 clips the current front, so its charge, and hence its C_g, would be wrong (user, 2026-11-24).
     # Offset on t_w (t_end_w is a t_w time); the charge on t_w_sync, from t_sync = 0.
     q_w = charge_uc(t_w_sync, polarity * current_a(t_w, ch_w["C4"], t_end_w), 0.0)  # μC
@@ -138,6 +146,7 @@ def process_breakdown(
         t1 = front_time(t, polarity * u, amplitude)  # expected peak if chopped on the front
     except ValueError:  # breakdown before 90 % of the peak
         t1 = None
+    
     t_sync = t - tau_b  # align the measurement on the withstand t_sync axis
 
     # Currents: same offset window as C3 (t_end), charge from t_sync = 0 (decision 2026-11-30).
@@ -152,11 +161,12 @@ def process_breakdown(
         #       f"half difference {halves * 100:+.4f} A")
         # print(f"{name} peak (A): {currents[name].max():.2f}, charge at t_sync = {CHARGE_AT_US:g} us (uC): {charges[name][k]:.3f}")
 
-    # Phase 3, step 1: capacitive charge Q_g = C_g * U_ref and discharge charge Q_exc = Q - Q_g, on the same time.
+    # Phase 3.1: capacitive charge Q_g = C_g * U_ref and discharge charge Q_exc = Q - Q_g, on the same time.
     # C4 and its own C_g (same channel). u_ref is interpolated on the measured samples (t_sync), np.interp keeps its edge values outside.
-    q_g = w.c_g * np.interp(t_sync, w.t_sync, u_ref)  # nF * kV = uC
+    q_g = w.c_g * np.where(t_sync >= 0, np.interp(t_sync, w.t_sync, u_ref), 0)  # nF * kV = uC
     q_exc = charges["C4"] - q_g
-    # Phase 3, step 2: capacitive current I_c = C_g * dU_ref/dt (Savitzky-Golay on the reference), I_exc = I - I_c.
+    
+    # Phase 3.2: capacitive current I_c = C_g * dU_ref/dt (Savitzky-Golay on the reference), I_exc = I - I_c.
     # The derivative is taken on the reference's own grid, then interpolated like u_ref above.
     i_c = np.interp(t_sync, w.t_sync, capacitive_current_a(w.t_sync, u_ref, w.c_g))
     i_exc = currents["C4"] - i_c
@@ -176,8 +186,12 @@ def process_breakdown(
         times["Ip2"] = float(t_sync[k_pk[1]])
 
     # li (leader inception) on C2, lower noise than C4, same I_c; search up to fj or C2 near its ceiling, whichever is first.
+    # The ceiling is looked for only from the search start, so a C2 near its ceiling on the front cannot end the search early.
     i_c2 = currents["C2"]
-    k_end = min(int(np.searchsorted(t_sync, times["fj"])), int(np.argmax(i_c2 >= LI_C2_CEILING * i_c2.max())))
+    lo = int(np.searchsorted(t_sync, LI_SEARCH_FROM_US))
+    at_ceiling = i_c2[lo:] >= LI_C2_CEILING * i_c2.max()
+    k_ceiling = lo + int(np.argmax(at_ceiling)) if at_ceiling.any() else len(i_c2)
+    k_end = min(int(np.searchsorted(t_sync, times["fj"])), k_ceiling)
     t_li = t_steady_rise(t_sync, i_c2 - i_c, k_end)
     if t_li is not None:  # None if the rise already runs at t_sync = 0
         times["li"] = t_li

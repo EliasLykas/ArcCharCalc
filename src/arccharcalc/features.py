@@ -109,6 +109,19 @@ def t_steady_rise(t: np.ndarray, i: np.ndarray, k_end: int) -> float | None:
     return float(t[lo + not_rising[-1] + 1])  # first sample of the last run of di/dt > 0
 
 
+def cg_fit_window(t_sync: np.ndarray, u: np.ndarray) -> np.ndarray:
+    """Return the boolean mask of the C_g fit window on the withstand: t_sync >= 0 up to the first sample at 90 % of Up.
+
+    Before t_sync = 0 the front deviates from the double exponential (decision 2026-11-30).
+    Raises ValueError if the window has fewer than 2 samples (e.g. tau_A typed far too large).
+    """
+    k90 = np.argmax(u >= 0.9 * u.max())  # first sample at 90 %
+    window = (t_sync >= 0) & (np.arange(len(t_sync)) <= k90)
+    if window.sum() < 2:
+        raise ValueError("C_g fit window is empty: t_sync = 0 lies after 90 % of Up (check tau_A)")
+    return window
+
+
 def cg_qv(u: np.ndarray, q: np.ndarray) -> tuple[float, float]:
     """Return (C_g, standard error) in nF: least squares line Q = C_g * U through the origin.
 

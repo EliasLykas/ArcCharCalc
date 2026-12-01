@@ -3,6 +3,8 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from arccharcalc.features import cg_fit_window
+
 
 def _figure(fig: Figure | None, figsize: tuple[float, float]) -> Figure:
     """Return a new pyplot figure if fig is None (CLI), else the given figure cleared (GUI redraw on the same canvas)."""
@@ -153,19 +155,21 @@ def plot_current_voltage(
     return fig, ax_i, ax_u
 
 
-def plot_qv(u: np.ndarray, q: np.ndarray, c_g: float, title: str, fig: Figure | None = None) -> tuple[Figure, Axes]:
+def plot_qv(
+    t_sync: np.ndarray, u: np.ndarray, q: np.ndarray, c_g: float, title: str, fig: Figure | None = None
+) -> tuple[Figure, Axes]:
     """Plot the Q-V curve of the withstand shot and the fitted line Q = C_g * U, to check C_g by eye.
 
-    u (kV, positive) and q (μC) on the same samples; c_g in nF (μC/kV = nF).
-    The fit window of `process_withstand` ends at the first sample at 90 % of Up: those samples are drawn
-    in colour, the rest (peak and tail) in grey. Samples before the onset sit at the origin, so they need no mask.
+    t_sync (μs), u (kV, positive) and q (μC) on the same samples; c_g in nF (μC/kV = nF).
+    The samples of the fit window (`cg_fit_window`: t_sync >= 0 up to 90 % of Up) are drawn in colour,
+    the whole shot in grey under them (before t_sync = 0, Q = 0 while U > 0, so that part is not fitted).
     Not shown here, and `fig` as in plot_waveform.
     """
-    k90 = np.argmax(u >= 0.9 * u.max())  # first sample at 90 %, as in process_withstand
+    window = cg_fit_window(t_sync, u)
     fig = _figure(fig, (7, 6))
     ax = fig.subplots()
-    ax.plot(u[k90:], q[k90:], color="0.6", label="Rest of the shot")
-    ax.plot(u[: k90 + 1], q[: k90 + 1], color="C0", label="Fit window (front, to 90 % of Up)")
+    ax.plot(u, q, color="0.6", label="Rest of the shot")
+    ax.plot(u[window], q[window], color="C0", label="Fit window (t_sync ≥ 0, to 90 % of Up)")
     u_line = np.array([0.0, u.max()])
     ax.plot(u_line, c_g * u_line, color="C3", linestyle="--", label=f"Q = C_g U, C_g = {c_g * 1000:.2f} pF")
     ax.set_title(title)

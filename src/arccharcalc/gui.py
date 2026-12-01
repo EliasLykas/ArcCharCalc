@@ -434,6 +434,8 @@ class App:
         self.shot_box.config(values=list(shots))
         if shots:
             self.shot_box.current(0)
+        else:
+            self.shot_box.set("")  # else the box keeps the old run's key, which is not in self.shots
         self._refresh_table()
         self._draw_a(keep_view=False)
         self._draw_b(keep_view=False)
@@ -465,6 +467,7 @@ class App:
             b = self._result(s)
 
             def ev(name: str) -> str:
+                """Time of event `name` as table text, or '-' if the shot has none."""
                 return f"{b.events[name]['t']:.4f}" if name in b.events else "-"
 
             self.table.insert("", "end", values=(
@@ -548,7 +551,7 @@ class App:
         def draw(fig: Figure) -> None:
             name = _key(w.level, w.shot)
             if self.plot_a.get() == "Q-V (C_g)":
-                plot_qv(w.u, w.q, w.c_g, f"Q-V of withstand shot {name} (C4)", fig=fig)
+                plot_qv(w.t_sync, w.u, w.q, w.c_g, f"Q-V of withstand shot {name} (C4)", fig=fig)
             else:  # as in report.plot_run
                 t_w = w.t_sync + w.tau
                 plot_waveform(w.t_sync, w.u, t_w, w.up * double_exp_pu(t_w),
@@ -595,6 +598,7 @@ class App:
     def _withstand(self, tau_a: float, c_g: float | None) -> Withstand:
         """The withstand result for this tau_A, with C_g set by hand (or from the Q-V fit if None)."""
         w = process_withstand(*self.w_raw, self.polarity, tau_a)  # *: unpack (t_w, ch_w, level, number) as arguments
+        self.c_g_auto = w.c_g  # the fit window starts at t_sync = 0, so the automatic C_g changes with tau_A
         return w if c_g is None else dataclasses.replace(w, c_g=c_g)
 
     def _set_withstand(self, w: Withstand, c_g: float | None) -> None:
@@ -609,18 +613,22 @@ class App:
         self._draw_a(keep_view=True)
 
     def _step_tau_a(self, d: float) -> None:
+        """Arrow button: move tau_A by d (us)."""
         if self.w is not None:
             self._set_withstand(self._withstand(self.w.tau + d, self.c_g), self.c_g)
 
     def _set_tau_a(self, tau_a: float) -> None:
+        """Typed value: set tau_A (us)."""
         if self.w is not None:
             self._set_withstand(self._withstand(tau_a, self.c_g), self.c_g)
 
     def _reset_tau_a(self) -> None:
+        """Reset tau_A to the automatic value."""
         if self.w is not None:
             self._set_withstand(self._withstand(self.tau_a_auto, self.c_g), self.c_g)
 
     def _step_cg(self, d: float) -> None:
+        """Arrow button: change C_g by d (nF)."""
         if self.w is not None:
             self._set_cg(self.w.c_g + d)
 
@@ -633,6 +641,7 @@ class App:
         self._set_withstand(dataclasses.replace(self.w, c_g=c_g), c_g)
 
     def _reset_cg(self) -> None:
+        """Reset C_g to the Q-V fit for the current tau_A."""
         if self.w is not None:
             self._set_withstand(self._withstand(self.w.tau, None), None)
 
@@ -652,26 +661,32 @@ class App:
         return self.shots.get(self.shot_box.get())
 
     def _step_tau_b(self, d: float) -> None:
+        """Arrow button: move tau_B of the current shot by d (us)."""
         if (s := self._current()) is not None:  # `:=` assigns and tests in one expression
             self._set_shot(s.amplitude, s.tau + d)
 
     def _set_tau_b(self, tau_b: float) -> None:
+        """Typed value: set tau_B (us) of the current shot."""
         if (s := self._current()) is not None:
             self._set_shot(s.amplitude, tau_b)
 
     def _reset_tau_b(self) -> None:
+        """Reset tau_B of the current shot to the automatic value."""
         if (s := self._current()) is not None:
             self._set_shot(s.amplitude, s.tau_auto)
 
     def _step_amplitude(self, d: float) -> None:
+        """Arrow button: change the amplitude of the current shot by d (kV)."""
         if (s := self._current()) is not None:
             self._set_shot(s.amplitude + d, s.tau)
 
     def _set_amplitude(self, amplitude: float) -> None:
+        """Typed value: set the amplitude (kV) of the current shot."""
         if (s := self._current()) is not None:
             self._set_shot(amplitude, s.tau)
 
     def _reset_amplitude(self) -> None:
+        """Reset the amplitude of the current shot to the automatic value."""
         if (s := self._current()) is not None:
             self._set_shot(s.amplitude_auto, s.tau)
 

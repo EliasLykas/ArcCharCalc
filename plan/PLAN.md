@@ -17,6 +17,7 @@
 - 2026-12-01: το `remove_offset` συμφωνεί με τον τύπο του Excel όπου το παράθυρο του Excel δεν μπαίνει στο κύμα (διαφορές: χειροκίνητο V4, 30 kV), χωρίς αλλαγή κώδικα· το `ONSET_SIGMAS` (4–12) αλλάζει το ΔI C4 ≤ 0,016 A, άρα δεν είναι κρίσιμο (LOG).
 - 2026-12-01: το plan χωρίστηκε σε PLAN / LOG / DECISIONS και το όνομα του επιβλέποντα βγήκε από το repo (patch `plan-reorg`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-01.
 - 2026-12-01: `README.md` γράφτηκε (χρήση GUI, οργάνωση δεδομένων· patch `readme-gui`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-01.
+- 2026-12-01: διορθώσεις από code review (#2–5, #7, #8, #10: guards, GUI, `cg_fit_window`, Q-V)· αριθμοί ίδιοι με πριν σε όλα τα shots (patch `review-fixes`, ΜΗ committed). Ανοιχτά από το review: #1 (offset Q_εκκ/C_g στο t_sync = 0, → «Περιμένουν απόφαση» 4), #6, #9. Λεπτομέρειες: LOG 2026-12-01.
 - **Επόμενο:** arc_i (πρώτα γράφημα της U μετά την κατάρρευση, μετά κανόνας) ή μία από τις αποφάσεις παρακάτω.
 - Τεστ (`pytest`, ερώτηση πριν το `uv add`): στο τέλος του project. Περιπτώσεις στο LOG (2026-11-20, «Πού είμαστε», σημείο 2).
 - Προσωρινό: xlsx export (`xlsx_export.py`, `openpyxl` dev). Σβήνεται με διαγραφή του αρχείου, του κλάδου `xlsx` στο `export` του `__init__.py` και `uv remove --dev openpyxl`.
@@ -45,7 +46,7 @@
   - **Ip1, Ip2:** κορυφές του I_εκκ (`current_peaks`, `find_peaks`) με ύψος ≥ `PEAK_HEIGHT` 0,8·max και prominence ≥ `PEAK_PROMINENCE_A` 5 A, χρονική σειρά· Ip2 μόνο αν υπάρχει.
   - **fj** (τελικό άλμα): argmax dI_εκκ/dt (SG `FJ_WINDOW_US` 20 ns, τάξη 3) από `FJ_SEARCH_FROM_US` 0,3 µs ως το Ip1.
   - **li** (έναυση λήντερ, πρώην zc): αρχή του τελευταίου τμήματος dI/dt > 0 (SG `LI_WINDOW_US` 1 µs) του I_C2 − I_c, από `LI_SEARCH_FROM_US` 0 ως
-    min(fj, C2 ≥ `LI_C2_CEILING` 95 % max)· `None` αν η άνοδος τρέχει ήδη στην αρχή ή αν dI/dt ≤ 0 στο τέλος.
+    min(fj, πρώτο C2 ≥ `LI_C2_CEILING` 95 % max μετά το `LI_SEARCH_FROM_US`)· `None` αν η άνοδος τρέχει ήδη στην αρχή ή αν dI/dt ≤ 0 στο τέλος.
   - **arc_i:** δεν υπάρχει ακόμα (ορισμός: η U αρχίζει να πέφτει εκθετικά, Αγγελή–Κναή 2022 §3.1.4).
 - **Βάση** (`db.py`): πίνακες shot/raw, `run`, `shot_result`, `event`, `waveform` (κυματομορφές **ανά run** όσο κρατά το development)· ένα run σε μία συναλλαγή, με git commit (`-dirty`).
 - **GUI** (`gui.py`): Run = αντοχή + όλα τα επιλεγμένα shots· `align_*` μία φορά, μετά κάθε κλικ ξανατρέχει μόνο το `process_*`.

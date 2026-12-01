@@ -52,8 +52,12 @@ def offset_window_end(t: np.ndarray, c3: np.ndarray) -> float:
     """Return the end time (μs) of the offset window, taken from the voltage channel.
 
     The same window is used for the current channels (C2, C4) of the shot.
+    Raises ValueError if fewer than ONSET_SAMPLES samples lie before it (the offset mean would be NaN or noise).
     """
-    return find_onset(t, c3) - ONSET_MARGIN_US # the window ends ONSET_MARGIN_US before the onset
+    t_end = find_onset(t, c3) - ONSET_MARGIN_US # the window ends ONSET_MARGIN_US before the onset
+    if np.count_nonzero(t < t_end) < ONSET_SAMPLES:
+        raise ValueError(f"Offset window too short: the onset is at {t_end + ONSET_MARGIN_US:.3f} us, pre-trigger too short")
+    return t_end
 
 
 def remove_offset(t: np.ndarray, v: np.ndarray, t_window: float) -> np.ndarray:
