@@ -9,7 +9,7 @@ import numpy as np
 class MarxParams:
     """Equivalent (total) R, C of the impulse generator.
 
-    Values from Petros's Excel, sheet "56-1_14.5_3", cells C3-C7. Only the shape of the
+    Values from the reference Excel, sheet "56-1_14.5_3", cells C3-C7. Only the shape of the
     wave is derived from them; its amplitude comes from the measurement.
     """
 

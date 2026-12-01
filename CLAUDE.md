@@ -1,15 +1,17 @@
 # ArcCharCalc
 
 Python tool that extracts breakdown characteristics of MV insulators from
-oscilloscope measurements (LeCroy CSV). It replaces Petros's Excel workflow and
+oscilloscope measurements (LeCroy CSV). It replaces the reference Excel workflow and
 must reproduce its numbers. Thesis-wide rules: see `../CLAUDE.md`.
 
 ## At the start of every session (always, before any work)
-1. Read `plan/PLAN.md` (plan and current status). Update its "Κατάσταση" section
-   when a step is done.
-2. Read Petros's procedure note, the specification for this code:
-   `C:\Users\ellyk\Documents\Ilias' Vault\Διπλωματική\Διαδικασία εξαγωγής χαρακτηριστικών διάσπασης διακένων\Διαδικασία Πέτρου.md`
-   (read-only, never edit the vault). If the code or plan disagrees with it, ask.
+1. Read `plan/PLAN.md` (current status, method in force, open decisions). When a step is
+   done, update its "Τώρα" section and add the details (checks, numbers, scripts) to
+   `plan/LOG.md`; new decisions go to `plan/DECISIONS.md`. Read LOG/DECISIONS only when needed.
+2. Read the procedure note of the reference Excel workflow, the specification for this code
+   (vault path in `../CLAUDE.md`, "Notes"; read-only, never edit the vault).
+   If the code or plan disagrees with it, ask.
+   Never write the supervisor's name in this repo (it is public on GitHub).
 
 ## How I want to work
 - I'm learning Python, but I want to move faster: you may write the code.
@@ -19,7 +21,7 @@ must reproduce its numbers. Thesis-wide rules: see `../CLAUDE.md`.
   anything non-obvious (new syntax, numpy tricks, Python idioms).
 - Prefer simple, readable code over clever code. Ask before adding a new dependency.
 - Every function gets a docstring and type hints.
-- Every numerical result must be checked against Petros's Excel values
+- Every numerical result must be checked against the reference Excel values
   (`../data/reference/`) before it counts as done. Propose how to check it.
 - When there is an error, first show me how to read the traceback, then fix it.
 - Answer in Greek. Code, names and comments in English.
@@ -59,5 +61,5 @@ must reproduce its numbers. Thesis-wide rules: see `../CLAUDE.md`.
   scaled by `breakdown_amplitude` (measured peak, or Up_w·level/level_w if the shot is > 2 % below it).
 
 ## Verification
-- Every number we compute must be checked against Petros's Excel values
+- Every number we compute must be checked against the reference Excel values
   (`../data/reference/`) before it counts as done.
