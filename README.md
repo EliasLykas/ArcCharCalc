@@ -1,0 +1,246 @@
+# ArcCharCalc
+
+Extracts breakdown characteristics of medium-voltage insulators from LeCroy oscilloscope
+recordings of lightning impulse tests (voltage and current). It replaces a reference Excel
+workflow and is checked against its numbers.
+
+Status (2026-12-01): work in progress, part of a diploma thesis. Positive polarity only has been
+tested. The event `arc_i` is not implemented yet.
+
+What it computes, per breakdown shot:
+
+- U(t), Up, T1 of the voltage; I(t) and Q(t) of the currents;
+- the geometric capacitance C_g of the gap (from a withstand shot, Q = C_g·U);
+- capacitive current I_c = C_g·dU_ref/dt and charge Q_g = C_g·U_ref;
+- discharge current I_exc = I − I_c, charge Q_exc = Q − Q_g, energy E_exc = ∫U·I_exc dt;
+- events and the values of t, U, I_exc, Q_exc at each of them:
+  `li` (leader inception), `fj` (final jump), `Ip1`, `Ip2` (current peaks).
+
+Units everywhere: µs, kV, A, µC, nF (pF in the GUI for C_g), mJ.
+
+## 1. Install
+
+Needs [uv](https://docs.astral.sh/uv/). From the `ArcCharCalc` folder:
+
+```
+uv sync
+```
+
+## 2. How the data must be organised
+
+This is the part that matters most: the program finds shots **only from folder and file names**.
+If a name does not follow the rules below, the shot is not found, or the import stops with an error
+and nothing is imported.
+
+### 2.1 One campaign = one folder
+
+```
+<campaign folder>/                         e.g. 2024-04-15_56-1-2sheds_LI-1.2-50_pos/
+├── README.md                              metadata (ignored by the program)
+├── 11kV (Withstand Voltage)/              withstand shots: name contains "Withstand"
+│   ├── C2_11_00000.csv
+│   ├── C3_11_00000.csv
+│   └── C4_11_00000.csv
+├── 15.5kV/                                breakdown shots
+│   ├── C2_15.5_00001.csv
+│   ├── C3_15.5_00001.csv
+│   ├── C4_15.5_00001.csv
+│   ├── C2_15.5_00003.csv
+│   └── ...
+├── 16.25kV/
+└── 30kV/
+```
+
+Rules:
+
+| What | Rule |
+| --- | --- |
+| Campaign folder | Its **name is the campaign name** in the database. It must be unique: two campaigns with the same folder name are treated as one. Suggested form: `YYYY-MM-DD_<insulator>_<waveform>_<pos\|neg>`. |
+| Files directly in the campaign folder | Ignored (put the `README.md` here). |
+| Subfolders | Only the **first level** is searched (no deeper folders). One subfolder per charging level is the convention, but the folder name itself is not used as the level. |
+| Withstand shots | Go in a subfolder whose name contains **`Withstand`** (exact case). Every shot in it is a withstand shot; every shot in any other subfolder is a breakdown shot. A campaign needs at least one withstand shot. |
+| File names | `C<channel>_<level>_<number>.csv`, e.g. `C3_15.5_00003.csv`. |
+| `<level>` | The charging level in kV, **taken from the file name**, not the folder. Must be a plain number with `.` as decimal point (`15.5`, not `15,5` or `15.5kV`): the expected peak of a breakdown is scaled by `level / withstand level`. Use the same level text in all three channels. |
+| `<number>` | The oscilloscope shot counter, **exactly 5 digits** (`00003`). Gaps are fine (shots without breakdown can be left out). |
+| Channels | Each shot needs **all three files**: `C2`, `C3` and `C4` with the same level and number. A shot is found through its `C3` file; a missing `C2` or `C4` stops the import. |
+| Other files | Any other file in a subfolder (e.g. `C1_…`, images, notes) is ignored, **except** a file whose name starts with `C3_` but does not match the pattern: that stops the import. |
+| Same level in two subfolders | Avoid it: level + number must identify a shot within the campaign. |
+
+### 2.2 What each channel must be
+
+The scale factors are fixed in the code (`processing.py`), not read from the files:
+
+| Channel | Quantity | Conversion |
+| --- | --- | --- |
+| `C3` | Voltage, from the voltage divider | U (kV) = V · 1559.93 / 1000 |
+| `C4` | Current, coarse range (used for charge, C_g and all events) | I (A) = V · 100 |
+| `C2` | Current, fine range (may clip; used only for `li` and the plots) | I (A) = V · 100 |
+
+If a new set-up uses other channels or other ratios, the constants in `processing.py` must be
+changed first (`DIVIDER_RATIO`, `CURRENT_SCALE`).
+
+### 2.3 File format
+
+LeCroy WaveRunner CSV, as saved by the oscilloscope, unchanged:
+
+```
+LECROYWR44Xi,12676,Waveform
+Segments,1,SegmentSize,50001
+Segment,TrigTime,TimeSinceSegment1
+#1,15-Apr-2024 20:41:44,0
+Time,Ampl
+-5.0000053e-006,-0.275185
+...
+```
+
+- 4 header lines and the `Time,Ampl` line; then time in **seconds** and amplitude in **volts**.
+- Line 2 gives the number of samples, line 4 the trigger time (stored in the database).
+- Plain ASCII, comma separated, `.` as decimal point. Do not open and re-save the files in Excel.
+- The three channels of a shot must share the same time axis. A difference of one sample in
+  length is fine (the longer ones are cut).
+
+### 2.4 What the recording must contain
+
+- **Pre-trigger part.** The offset of every channel is the mean from the start of the record up to
+  0.2 µs before the pulse starts, and the pulse start is detected from `C3` against the noise of
+  the first 2 µs. So each record must start **at least ~2.5 µs before the pulse** with no signal
+  in it (the existing data start at −5 µs).
+- **Sampling.** Tested with Δt = 1 ns and a −5…+45 µs window. Windows inside the code are given
+  in µs, so another Δt works, but the GUI steps for τ (1 ns, 10 ns) assume 1 ns.
+- **Same generator.** The withstand reference is a double exponential computed from the Marx
+  generator of the lab (`LAB_MARX` in `generator.py`). Another generator needs other values there.
+
+### 2.5 Polarity
+
+The polarity (`+1` or `-1`) belongs to the whole campaign and is given **once, at import**.
+It cannot be changed later: importing the same campaign again with the other polarity is refused.
+Keep positive and negative shots in separate campaign folders.
+
+### 2.6 Raw data stay untouched
+
+The import only reads the CSVs and copies them into the database (SQLite). After that the program
+never reads the raw folder again. Importing the same folder again skips the shots already stored;
+if the content of a stored shot has changed on disk, the import stops with an error, because raw
+data should never change. Adding new shot files to the folder and importing again adds only them.
+
+## 3. Using the GUI
+
+Start it from the `ArcCharCalc` folder:
+
+```
+uv run arccharcalc gui
+```
+
+or with a database already open:
+
+```
+uv run arccharcalc gui ../results/arccharcalc.sqlite
+```
+
+Keep the database in `../results/`, outside the repository.
+While a slow step runs (Import, Run, Save) the cursor is an hourglass and the window does not
+respond. Errors appear in a message box; the full traceback is printed in the terminal.
+
+### 3.1 Tab "Data": choose, run, save
+
+1. **Database.** `Open database…` for an existing `.sqlite` file, or `New database…` to create one.
+2. **Import** (once per campaign). Set `Polarity for import` (`+1` / `-1`), then
+   `Import campaign folder…` and choose the **campaign folder** (the one that contains the level
+   subfolders, not a level subfolder). A message shows how many shots were added or skipped.
+3. **Campaign.** Choose it in the list. The withstand and breakdown shots fill in.
+4. **Withstand shot.** Choose the shot used as reference (if the campaign has several).
+5. **Breakdown shots.** All are selected; Ctrl/Shift-click to choose a subset.
+6. **Run.** Processes the withstand (Phase A) and each chosen shot (Phase B and events) with the
+   automatic values. A shot that fails (e.g. no current peak) is skipped and listed in a warning;
+   the others are kept. The table shows per shot: Up, amplitude, τ_B, T1 and the times of
+   fj, Ip1, Ip2, li. The line above it shows the withstand: Up, T1, τ_A, C_g.
+7. **Save run.** Stores the withstand and all shots, with their current values (manual corrections
+   included), as a new run in the database. Nothing is stored until you press it, and every Save
+   makes a new run (old runs are kept). The message gives the run number.
+
+A `*` next to a value means it was set by hand. `-` means the event or value was not found.
+
+### 3.2 Tab "Phase A (withstand)": τ_A and C_g
+
+The withstand shot is shifted in time by τ_A onto the double exponential of the generator
+(t_sync = t − τ_A). Plots:
+
+- `Withstand vs double exponential`: check that the fronts overlap.
+- `Q-V (C_g)`: charge against voltage on the front, with the fitted line Q = C_g·U.
+
+Corrections (each row: `◀◀ ◀ ▶ ▶▶ Reset [value] Set`):
+
+| Row | Small / large step | Typed value in |
+| --- | --- | --- |
+| `tau_A` | 1 ns / 10 ns | µs |
+| `C_g` | 0.1 pF / 1 pF | pF |
+
+Type a value and press Enter or `Set` (a comma works as decimal point). `Reset` goes back to the
+automatic value. Changing τ_A also moves every τ_B by the same amount, so each breakdown stays
+where it was against the reference. Changing τ_A or C_g recomputes all breakdown shots.
+
+### 3.3 Tab "Phase B (breakdown)": τ_B and amplitude
+
+Choose the `Shot` and the `Plot`. The breakdown is shifted by τ_B onto the withstand, scaled to
+the amplitude. The amplitude is the measured peak, or `Up_withstand · level / level_withstand` if the
+measured peak is more than 2 % below that (breakdown on the front).
+
+Plots:
+
+| Plot | Shows |
+| --- | --- |
+| `Voltage vs reference` | Breakdown voltage and the scaled withstand: check the fronts overlap. |
+| `Events` | U, I_exc, Q_exc, E_exc with the times of li, fj, Ip1, Ip2. |
+| `I_exc vs I_c` | Discharge current and the capacitive current subtracted from it. |
+| `Q vs Q_g` | Measured charge (C4), capacitive charge, discharge charge. |
+| `Currents C4/C2` | The two current channels on the same axis. |
+| `Current and voltage` | I (C4) and U on two y axes. |
+
+Corrections: `tau_B` (1 ns / 10 ns, µs) and `Amplitude` (0.1 kV / 1 kV, kV), as in Phase A.
+Every change recomputes only this shot.
+
+### 3.4 Tab "Events"
+
+One row per quantity (t, U, I_exc, Q_exc) for each event (li, fj, Ip1, Ip2), one column per shot,
+as in the reference Excel. It always shows the current values, manual corrections included.
+
+### 3.5 Plot tools (Phase A, Phase B)
+
+- The matplotlib toolbar under each plot: zoom, pan, `Home` for the full view. The zoom is kept
+  when you change a value, and reset when you change plot or shot.
+- `Cursor`: a vertical line on all axes; the values of every curve at that time are shown next to
+  the switch. Left click fixes the cursor, the next left click releases it.
+
+## 4. Command line
+
+Everything the GUI does without manual corrections can also be done from the terminal:
+
+```
+uv run arccharcalc import <db> <campaign folder> <+1|-1>
+uv run arccharcalc <db> <campaign> <level> <shot> <withstand level> <withstand shot>
+uv run arccharcalc show <db> <run id>
+uv run arccharcalc export <db> <run id> <output folder> [csv|xlsx]
+```
+
+Example (`<campaign>` is the folder name, `<shot>` the number without leading zeros):
+
+```
+uv run arccharcalc import ../results/arccharcalc.sqlite ../data/raw/2024-04-15_56-1-2sheds_LI-1.2-50_pos +1
+uv run arccharcalc ../results/arccharcalc.sqlite 2024-04-15_56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
+uv run arccharcalc show ../results/arccharcalc.sqlite 1
+uv run arccharcalc export ../results/arccharcalc.sqlite 1 ../results/csv
+```
+
+`show` prints and plots a saved run (e.g. one saved from the GUI). `export` writes the computed
+waveforms of a run, one CSV per shot; `xlsx` (one workbook with charts) is temporary and needs the
+dev dependencies (`uv sync` installs them).
+
+## 5. Known limits
+
+- Negative polarity is not tested yet.
+- Scale factors, generator parameters and detection thresholds are constants in the modules, not
+  per-campaign settings.
+- `arc_i` (start of the arc) is not computed.
+- On Windows, Smart App Control may block `uv run` with "os error 4551"; this is a Windows setting,
+  not the program.
+- Method details, decisions and open questions: `plan/PLAN.md`, `plan/DECISIONS.md`, `plan/LOG.md`.
