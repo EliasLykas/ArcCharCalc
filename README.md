@@ -18,13 +18,128 @@ What it computes, per breakdown shot:
 
 Units everywhere: µs, kV, A, µC, nF (pF in the GUI for C_g), mJ.
 
-## 1. Install
+## 1. Download and run on your computer
 
-Needs [uv](https://docs.astral.sh/uv/). From the `ArcCharCalc` folder:
+Works on Windows, macOS and Linux. You need two tools: **git** (to download the code) and
+**uv** (it installs the right Python and all the packages by itself). You do not need to install
+Python yourself.
+
+### 1.1 Install the tools (once)
+
+**git**
+
+- Windows: download and install from <https://git-scm.com/download/win> (default options are fine).
+- macOS: run `git --version` in Terminal; if git is missing, macOS offers to install it.
+- Linux: from the package manager, e.g. `sudo apt install git`.
+
+Skip git if you download the code as a ZIP (see 1.2, option B).
+
+**uv** (see <https://docs.astral.sh/uv/getting-started/installation/>)
+
+- Windows, in PowerShell:
+
+  ```
+  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+  ```
+
+- macOS / Linux, in a terminal:
+
+  ```
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ```
+
+**Close the terminal and open a new one**, then check that both work:
 
 ```
+git --version
+uv --version
+```
+
+### 1.2 Get the code
+
+Choose a parent folder for the work (e.g. `Documents/thesis`). The program keeps data and results
+**outside** its own folder, so the suggested layout is:
+
+```
+thesis/
+├── ArcCharCalc/      the code (this repository)
+├── data/raw/         the oscilloscope campaigns (section 2)
+└── results/          the database and exported files
+```
+
+**Option A, with git** (recommended: updates are one command). In a terminal, inside the parent folder:
+
+```
+git clone https://github.com/EliasLykas/ArcCharCalc.git
+```
+
+**Option B, without git.** On <https://github.com/EliasLykas/ArcCharCalc> press
+`Code` → `Download ZIP`, unzip it into the parent folder and rename the folder from
+`ArcCharCalc-main` to `ArcCharCalc`.
+
+Then create the two other folders next to it (the program does not create `data/`; `results/`
+is where you will keep the database):
+
+```
+mkdir data
+mkdir results
+```
+
+### 1.3 Install the program
+
+Go into the code folder and let uv set everything up:
+
+```
+cd ArcCharCalc
 uv sync
 ```
+
+The first time this downloads Python 3.12 (if your computer does not have it) and the packages
+(numpy, scipy, matplotlib), and creates a private environment in `ArcCharCalc/.venv`. Nothing
+is installed system-wide. It takes a minute or two.
+
+### 1.4 Put the data in place
+
+Copy each campaign folder into `data/raw/`, organised exactly as described in **section 2**.
+Do not put data inside `ArcCharCalc/`.
+
+### 1.5 Start the GUI
+
+From the `ArcCharCalc` folder, every time:
+
+```
+uv run arccharcalc gui
+```
+
+The window opens. The first time, press `New database…`, save it as
+`results/arccharcalc.sqlite`, then `Import campaign folder…` and choose a folder in `data/raw/`
+(details in section 3). Next time open the same database directly:
+
+```
+uv run arccharcalc gui ../results/arccharcalc.sqlite
+```
+
+All commands must be run from inside the `ArcCharCalc` folder (`cd` into it first).
+
+### 1.6 Update to a newer version
+
+```
+git pull
+uv sync
+```
+
+(With the ZIP: download it again and replace the `ArcCharCalc` folder. Your data and database
+are outside it and stay untouched.)
+
+### 1.7 If something goes wrong
+
+| Message | Cause and fix |
+| --- | --- |
+| `uv` / `git` is not recognised | The terminal was opened before the install: open a new one. |
+| `os error 4551` (Windows) | Smart App Control blocks the program in `.venv`. It is a Windows security setting, not an error in the code. |
+| `No module named '_tkinter'` (Linux) | The Python in use has no Tk. Install it (`sudo apt install python3-tk`) or let uv use its own Python: `uv python install 3.12`, then `uv sync` again. |
+| `Database file … not found` | Wrong path to the database, or the command was not run from the `ArcCharCalc` folder. |
+| An error box in the GUI | The full traceback is printed in the terminal the GUI was started from. |
 
 ## 2. How the data must be organised
 
