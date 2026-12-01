@@ -47,6 +47,11 @@ AMPLITUDE_STEPS_KV = (0.1, 1.0)
 PLOTS_A = ("Withstand vs double exponential", "Q-V (C_g)")
 PLOTS_B = ("Voltage vs reference", "Events", "I_exc vs I_c", "Q vs Q_g", "Currents C4/C2", "Current and voltage")
 
+# Tab Events: the rows, 4 per event as (key in Breakdown.events, label, format).
+EVENTS = ("li", "fj", "Ip1", "Ip2")
+EVENT_QUANTITIES = (("t", "t (μs)", "{:.4f}"), ("u", "U (kV)", "{:.2f}"), ("i_exc", "I_exc (A)", "{:.2f}"),
+                    ("q_exc", "Q_exc (μC)", "{:.3f}"))
+
 
 @dataclass
 class _Shot:
@@ -85,7 +90,7 @@ def _manual(value: float, auto: float) -> str:
 
 
 class App:
-    """The main window: tabs Data (select, run, results, save, import), Phase A (withstand) and Phase B (breakdowns).
+    """The main window: tabs Data (select, run, results, save, import), Phase A (withstand), Phase B (breakdowns) and Events (values at li, fj, Ip1, Ip2).
 
     A class, because the window must remember its state (database, results, current values) between clicks.
     """
@@ -111,6 +116,7 @@ class App:
         self._build_data_tab(tabs)
         self._build_a_tab(tabs)
         self._build_b_tab(tabs)
+        self._build_events_tab(tabs)
         tabs.bind("<<NotebookTabChanged>>", lambda e: self._refresh_current_tab())
         if db is not None:
             self._open_db(db)
@@ -304,6 +310,18 @@ class App:
                                         self._reset_amplitude, self._set_amplitude, "kV")
         self.canvas_b, self.toolbar_b, self.cursor_b = self._plot_panel(tab)
 
+    def _build_events_tab(self, tabs: ttk.Notebook) -> None:
+        """Tab Events: t, U, I_exc and Q_exc at li, fj, Ip1 and Ip2; one row per quantity, one column per shot,
+        as in the reference Excel. The shot columns are made in _refresh_events (they change with every Run)."""
+        tab = ttk.Frame(tabs, padding=8)
+        tabs.add(tab, text="Events")
+        self.events_table = ttk.Treeview(tab, show="headings", height=len(EVENTS) * len(EVENT_QUANTITIES))
+        scroll = ttk.Scrollbar(tab, orient="horizontal", command=self.events_table.xview)
+        self.events_table.config(xscrollcommand=scroll.set)
+        scroll.pack(side="bottom", fill="x")
+        self.events_table.pack(fill="both", expand=True)
+        ttk.Label(tab, text="- = event not found in this shot").pack(anchor="w")
+
     # ----- errors and busy cursor -----
 
     def _show_error(self, exc: type[BaseException], value: BaseException, tb: object) -> None:
@@ -477,8 +495,29 @@ class App:
             self._refresh_table()
         elif tab == 1:
             self._draw_a(keep_view=True)
-        else:
+        elif tab == 2:
             self._draw_b(keep_view=True)
+        else:
+            self._refresh_events()
+
+    def _refresh_events(self) -> None:
+        """Fill the Events tab with the current values of every shot (manual corrections included)."""
+        table = self.events_table
+        table.delete(*table.get_children())
+        self._busy(True)  # shots changed on another tab are processed again here
+        results = {key: self._result(s) for key, s in self.shots.items()}
+        self._busy(False)
+        ids = [f"s{i}" for i in range(len(results))]  # plain column ids; the shot name goes in the heading
+        table.config(columns=("quantity", *ids))
+        table.heading("quantity", text="Quantity")
+        table.column("quantity", width=130, anchor="w", stretch=False)
+        for col, key in zip(ids, results):
+            table.heading(col, text=key)
+            table.column(col, width=100, anchor="e", stretch=False)
+        for name in EVENTS:
+            for q, label, fmt in EVENT_QUANTITIES:
+                cells = [fmt.format(b.events[name][q]) if name in b.events else "-" for b in results.values()]
+                table.insert("", "end", values=(f"{name} {label}", *cells))
 
     # ----- drawing -----
 
