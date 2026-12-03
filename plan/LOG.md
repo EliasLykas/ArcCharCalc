@@ -419,6 +419,9 @@
   Νέες επιλογές στο Phase B: «I_exc and Q_exc» (i_exc, q_exc) και «Current and charge (C4)» (i_c4, q_c4· «συνολικό» = C4, το κανάλι του Q_εκκ).
   Έλεγχος (`scratch/check_two_axes.py`, run 47, 15.5 kV/00003): Q_εκκ στην καμπύλη στο Ip1 = 35,552 µC = τιμή του event· μηδέν στο ίδιο ύψος στους δύο άξονες·
   PNG στο `../results/figures/two_axes_check/`. Import `gui`, `report` OK. Δεν ελέγχθηκε με κλικ στο GUI.
+- **README ανανεώθηκε** (αίτημα χρήστη, patch `readme-gui`, ΜΗ committed): §1.5 και §3 το `.venv\Scripts\arccharcalc-gui.exe` (φτιάχνεται από το `uv sync` λόγω
+  `[project.gui-scripts]`· μόνο launcher, δεν μεταφέρεται, χωρίς τερματικό άρα χωρίς traceback, Smart App Control)· §3.3 τα γραφήματα «I_exc and Q_exc», «Current and charge (C4)»·
+  §3.5 μπάρα «Y scale» και τι κρατιέται στην αλλαγή shot/γραφήματος (από το `gui.py` του main και το LOG 2026-12-03). Ημερομηνία κατάστασης 2026-12-03.
 
 ## Παράρτημα: αρχικό πλάνο (αυτούσιο από το παλιό PLAN, 2026-12-01)
 

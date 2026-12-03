@@ -17,6 +17,7 @@
 - 2026-12-01: το `remove_offset` συμφωνεί με τον τύπο του Excel όπου το παράθυρο του Excel δεν μπαίνει στο κύμα (διαφορές: χειροκίνητο V4, 30 kV), χωρίς αλλαγή κώδικα· το `ONSET_SIGMAS` (4–12) αλλάζει το ΔI C4 ≤ 0,016 A, άρα δεν είναι κρίσιμο (LOG).
 - 2026-12-01: το plan χωρίστηκε σε PLAN / LOG / DECISIONS και το όνομα του επιβλέποντα βγήκε από το repo (patch `plan-reorg`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-01.
 - 2026-12-01: `README.md` γράφτηκε (χρήση GUI, οργάνωση δεδομένων· patch `readme-gui`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-01.
+  2026-12-03: ανανεώθηκε (`arccharcalc-gui.exe`, Y scale, νέα γραφήματα της Φάσης Β). LOG 2026-12-03.
 - 2026-12-01: διορθώσεις από code review (#2–5, #7, #8, #10: guards, GUI, `cg_fit_window`, Q-V)· αριθμοί ίδιοι με πριν σε όλα τα shots (patch `review-fixes`, ΜΗ committed). Ανοιχτά από το review: #1 (offset Q_εκκ/C_g στο t_sync = 0, → «Περιμένουν απόφαση» 4), #6, #9. Λεπτομέρειες: LOG 2026-12-01.
 - 2026-12-03: GUI, μπάρα «Y scale» (×0,1…×10, γύρω από y = 0, δοκιμαστικά) και η αλλαγή shot κρατά zoom/κλίμακα/κέρσορα (patch `gui-y-scale`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
 - 2026-12-03: GUI Phase B: δύο νέα διαγράμματα (I_εκκ + Q_εκκ, I_C4 + Q_C4)· `plot_current_voltage` → γενική `plot_two_axes` (patch `plot-two-axes`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.

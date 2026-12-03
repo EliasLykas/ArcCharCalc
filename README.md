@@ -4,7 +4,7 @@ Extracts breakdown characteristics of medium-voltage insulators from LeCroy osci
 recordings of lightning impulse tests (voltage and current). It replaces a reference Excel
 workflow and is checked against its numbers.
 
-Status (2026-12-01): work in progress, part of a diploma thesis. Positive polarity only has been
+Status (2026-12-03): work in progress, part of a diploma thesis. Positive polarity only has been
 tested. The event `arc_i` is not implemented yet.
 
 What it computes, per breakdown shot:
@@ -120,6 +120,16 @@ uv run arccharcalc gui ../results/arccharcalc.sqlite
 ```
 
 All commands must be run from inside the `ArcCharCalc` folder (`cd` into it first).
+
+**Without a terminal (Windows).** `uv sync` also creates `ArcCharCalc\.venv\Scripts\arccharcalc-gui.exe`.
+Double-click it (or make a desktop shortcut to it) and the window opens directly; choose the
+database with `Open database…`. Keep in mind:
+
+- It is only a launcher for the Python in `.venv`: it works only on this computer and only while
+  the `ArcCharCalc` folder stays where it is. If you move the folder, run `uv sync` again.
+- There is no terminal, so after an error you see only the message box, not the full traceback.
+  To find out what went wrong, start the GUI with `uv run arccharcalc gui` instead.
+- Smart App Control may block it (see 1.7).
 
 ### 1.6 Update to a newer version
 
@@ -252,6 +262,8 @@ or with a database already open:
 uv run arccharcalc gui ../results/arccharcalc.sqlite
 ```
 
+or by double-clicking `.venv\Scripts\arccharcalc-gui.exe` (Windows, see 1.5).
+
 Keep the database in `../results/`, outside the repository.
 While a slow step runs (Import, Run, Save) the cursor is an hourglass and the window does not
 respond. Errors appear in a message box; the full traceback is printed in the terminal.
@@ -310,6 +322,10 @@ Plots:
 | `Q vs Q_g` | Measured charge (C4), capacitive charge, discharge charge. |
 | `Currents C4/C2` | The two current channels on the same axis. |
 | `Current and voltage` | I (C4) and U on two y axes. |
+| `I_exc and Q_exc` | Discharge current and discharge charge on two y axes. |
+| `Current and charge (C4)` | Total measured current and charge (C4) on two y axes. |
+
+On the plots with two y axes, zero is at the same height on both.
 
 Corrections: `tau_B` (1 ns / 10 ns, µs) and `Amplitude` (0.1 kV / 1 kV, kV), as in Phase A.
 Every change recomputes only this shot.
@@ -321,10 +337,15 @@ as in the reference Excel. It always shows the current values, manual correction
 
 ### 3.5 Plot tools (Phase A, Phase B)
 
-- The matplotlib toolbar under each plot: zoom, pan, `Home` for the full view. The zoom is kept
-  when you change a value, and reset when you change plot or shot.
+- The matplotlib toolbar under each plot: zoom, pan, `Home` for the full view.
 - `Cursor`: a vertical line on all axes; the values of every curve at that time are shown next to
   the switch. Left click fixes the cursor, the next left click releases it.
+- `Y scale`: a slider from ×0.1 to ×10 that stretches all y axes of the plot together, around
+  y = 0 (around the middle if 0 is not in view). It works on top of the toolbar zoom.
+  `1×` takes it back. `Home` restores the axes but does not move the slider back.
+- What is kept: when you change a value, or choose another **shot** on the same plot, the zoom,
+  the y scale and a fixed cursor stay, so shots can be compared at the same view. Choosing another
+  **plot**, or a new Run, starts from the full view (×1, cursor free).
 
 ## 4. Command line
 
