@@ -463,6 +463,17 @@
     `New-Item -ItemType Directory -Force ..\_to_delete` · `Move-Item ..\results\arccharcalc.sqlite ..\_to_delete\2026-12-03_arccharcalc_runs.sqlite` ·
     `Move-Item ..\results\arccharcalc_adr002.sqlite ..\results\arccharcalc.sqlite`.
   - Βήμα 6: PLAN, LOG, DECISIONS, ADR-002. README §3.1 (7), §4 ήδη στο βήμα 2. Scripts στο `$CLAUDE_JOB_DIR/tmp` (η συνεδρία δεν γράφει στο `scratch/` του main).
+- **GUI: παράθυρο προόδου στο Run** (αίτημα χρήστη). `_show_progress(text, done, total)` φτιάχνει στην πρώτη κλήση ένα `Toplevel` (ετικέτα «βήμα (k/N)» + `ttk.Progressbar`),
+  N = αντοχή + shots + σχεδίαση. `grab_set` (κανένα κλικ στο κύριο παράθυρο, άρα όχι δεύτερο Run), το × δεν κάνει τίποτα, `win.update()` για να ζωγραφιστεί αφού το Run δεν γυρνά στο event loop.
+  `_close_progress` στο τέλος του Run και στο `_show_error` (κλείνει μετά από σφάλμα). README §3 (σημείωση για τον κέρσορα).
+  Έλεγχος (`$CLAUDE_JOB_DIR/tmp/check_progress.py`, κρυφό παράθυρο, αντίγραφο της βάσης, χωρίς Save): 17 βήματα 0…16 με σωστό κείμενο, grab ενεργό σε κάθε βήμα, στο τέλος παράθυρο κλειστό και grab ελεύθερο·
+  σφάλμα στο `resume_withstand` → παράθυρο κλειστό, grab ελεύθερο, κέρσορας κανονικός. Δεν ελέγχθηκε με ορατό παράθυρο / πραγματικά κλικ.
+- **GUI: πρόοδος και στο Save, παράθυρα στο κέντρο** (αίτημα χρήστη). `_show_progress(title, text, done, total)` (νέο όρισμα `title`: «Run» / «Save»)·
+  Save: ένα βήμα ανά shot (`_result`, ξαναϋπολογισμός όσων άλλαξαν) + «Writing to the database». Νέα `_center(win, width, height, over=None)`: κέντρο της οθόνης ή του παραθύρου `over`·
+  `run()` καλεί `_center(root, 1100, 850)` αντί για `geometry("1100x850")`· το παράθυρο προόδου κεντράρεται στο κύριο αφού μετρηθεί (`update_idletasks`, `winfo_reqwidth/height`).
+  Τα message box (Tk, Windows) ανοίγουν από μόνα τους πάνω στο κύριο· τα file dialogs τα τοποθετούν τα Windows (δεν αλλάχτηκαν).
+  Έλεγχος (`$CLAUDE_JOB_DIR/tmp/check_progress.py`, ορατό κύριο παράθυρο για λίγα δευτερόλεπτα, αντίγραφο της βάσης): οθόνη 1920×1080 → κύριο στο +410+115 = αναμενόμενο·
+  κέντρο προόδου − κέντρο κύριου = (8, 31) px (πλαίσιο/γραμμή τίτλου των Windows)· Run 17 βήματα· Save 16 βήματα, 15 shots στη βάση· σφάλμα στο Save → παράθυρο κλειστό, κέρσορας κανονικός.
 
 ## Παράρτημα: αρχικό πλάνο (αυτούσιο από το παλιό PLAN, 2026-12-01)
 

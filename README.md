@@ -266,7 +266,9 @@ or by double-clicking `.venv\Scripts\arccharcalc-gui.exe` (Windows, see 1.5).
 
 Keep the database in `../results/`, outside the repository.
 While a slow step runs (Import, Run, Save) the cursor is an hourglass and the window does not
-respond. Errors appear in a message box; the full traceback is printed in the terminal.
+respond. During Run and Save a small window at the centre of the main window shows a progress bar
+and the step it is on (Run: withstand, each shot, drawing the plots; Save: each shot, writing to the
+database); it closes by itself at the end. The main window opens at the centre of the screen. Errors appear in a message box; the full traceback is printed in the terminal.
 
 ### 3.1 Tab "Data": choose, run, save
 

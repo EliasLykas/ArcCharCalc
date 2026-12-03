@@ -94,6 +94,16 @@ def _key(level: str, number: int) -> str:
     return f"{level}/{number:05d}"
 
 
+def _center(win: tk.Misc, width: int, height: int, over: tk.Misc | None = None) -> None:
+    """Place a window of width x height pixels at the centre of the screen, or of the window `over` if given."""
+    if over is None:
+        cx, cy = win.winfo_screenwidth() // 2, win.winfo_screenheight() // 2
+    else:
+        cx = over.winfo_rootx() + over.winfo_width() // 2  # rootx, rooty: top-left corner on the screen
+        cy = over.winfo_rooty() + over.winfo_height() // 2
+    win.geometry(f"{width}x{height}+{max(cx - width // 2, 0)}+{max(cy - height // 2, 0)}")  # max: not off the screen
+
+
 def _manual(value: float, auto: float) -> str:
     """A star if the value was changed by hand. With a tolerance: steps back and forth leave float rounding (~1e-17)."""
     return "" if abs(value - auto) < 1e-9 else " *"
@@ -119,6 +129,7 @@ class App:
         self.c_g_auto = 0.0
         self.c_g: float | None = None  # nF, set by hand; None = from the Q-V fit
         self.shots: dict[str, _Shot] = {}
+        self.progress: tuple[tk.Toplevel, ttk.Label, ttk.Progressbar] | None = None  # open only during Run or Save
 
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True)
@@ -364,11 +375,12 @@ class App:
         self.events_table.pack(fill="both", expand=True)
         ttk.Label(tab, text="- = event not found in this shot").pack(anchor="w")
 
-    # ----- errors and busy cursor -----
+    # ----- errors, busy cursor, progress window -----
 
     def _show_error(self, exc: type[BaseException], value: BaseException, tb: object) -> None:
         """Show an error of any click in a message box; the full traceback goes to the console."""
         traceback.print_exception(exc, value, tb)
+        self._close_progress()
         self.root.config(cursor="")
         messagebox.showerror("Error", f"{exc.__name__}: {value}")
 
@@ -376,6 +388,34 @@ class App:
         """Hourglass cursor while a slow step (Run, Save, Import) runs; the window does not respond meanwhile."""
         self.root.config(cursor="watch" if on else "")
         self.root.update_idletasks()  # show the cursor now, before the slow step starts
+
+    def _show_progress(self, title: str, text: str, done: int, total: int) -> None:
+        """Run, Save: show `done` of `total` steps and the step starting now, in a small window made on the first
+        call (with this title, at the centre of the main window)."""
+        if self.progress is None:
+            win = tk.Toplevel(self.root)
+            win.title(title)
+            win.transient(self.root)  # stays above the main window
+            win.resizable(False, False)
+            win.protocol("WM_DELETE_WINDOW", lambda: None)  # × does nothing: it closes by itself when Run ends
+            label = ttk.Label(win, width=40)
+            label.pack(padx=12, pady=(12, 4))
+            bar = ttk.Progressbar(win, length=300, maximum=total)
+            bar.pack(padx=12, pady=(0, 12))
+            win.update_idletasks()  # lay it out first, so that its size is known
+            _center(win, win.winfo_reqwidth(), win.winfo_reqheight(), over=self.root)
+            win.grab_set()  # clicks on the main window are ignored meanwhile (no second Run)
+            self.progress = (win, label, bar)
+        win, label, bar = self.progress
+        label.config(text=f"{text}  ({done}/{total})")
+        bar.config(value=done)
+        win.update()  # draw it now: Run does not return to the event loop until it ends
+
+    def _close_progress(self) -> None:
+        """Close the progress window of Run or Save, if open (also after an error)."""
+        if self.progress is not None:
+            self.progress[0].destroy()  # destroying the window also releases its grab
+            self.progress = None
 
     # ----- Data tab -----
 
@@ -453,10 +493,13 @@ class App:
         w_level, w_number = self.withstand_keys[self.withstand_box.current()]
 
         self._busy(True)
+        total = len(chosen) + 2  # withstand, each shot, drawing
+        self._show_progress("Run", f"Withstand {_key(w_level, w_number)}", 0, total)
         t_w, ch_w = load_shot(self.con, campaign, w_level, w_number)
         w, tau_a_auto, c_g_auto = resume_withstand(self.con, campaign, w_level, w_number, polarity)  # saved or automatic
         shots, failed, stale = {}, [], []
-        for level, number in chosen:
+        for i, (level, number) in enumerate(chosen, start=1):
+            self._show_progress("Run", f"Shot {_key(level, number)}", i, total)
             t, channels = load_shot(self.con, campaign, level, number)
             try:
                 result, amplitude_auto, tau_auto, old = resume_breakdown(self.con, campaign, level, number, polarity, w)
@@ -480,9 +523,11 @@ class App:
             self.shot_box.current(0)
         else:
             self.shot_box.set("")  # else the box keeps the old run's key, which is not in self.shots
+        self._show_progress("Run", "Drawing the plots", total - 1, total)
         self._refresh_table()
         self._draw_a(keep_view=False)
         self._draw_b(keep_view=False)
+        self._close_progress()
         if failed:
             messagebox.showwarning("Run", "Skipped:\n" + "\n".join(failed))
         if stale:
@@ -530,11 +575,17 @@ class App:
         if self.w is None:
             raise ValueError("Nothing to save: press Run first")
         self._busy(True)
-        results = [self._result(s) for s in self.shots.values()]  # process changed shots before the transaction
+        total = len(self.shots) + 1  # each shot, writing
+        results = []  # process changed shots before the transaction
+        for i, (key, s) in enumerate(self.shots.items()):
+            self._show_progress("Save", f"Shot {key}", i, total)
+            results.append(self._result(s))
+        self._show_progress("Save", "Writing to the database", total - 1, total)
         with self.con:  # all or nothing
             save_withstand(self.con, self.campaign, self.w, self.tau_a_auto, self.c_g_auto)
             for s, b in zip(self.shots.values(), results):  # results are in the order of self.shots
                 save_breakdown(self.con, self.campaign, self.w, b, s.amplitude_auto, s.tau_auto)
+        self._close_progress()
         self._busy(False)
         messagebox.showinfo("Save", f"Saved the withstand and {len(results)} shots (replacing what was saved before).\n"
                                     f"Show them with: uv run arccharcalc show <database> {self.campaign}")
@@ -760,6 +811,6 @@ class App:
 def run(db: Path | None = None) -> None:
     """Open the GUI window (optionally with a database already open) and wait until it is closed."""
     root = tk.Tk()
-    root.geometry("1100x850")
+    _center(root, 1100, 850)
     App(root, db)
     root.mainloop()
