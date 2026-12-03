@@ -1,8 +1,13 @@
-"""SQLite database with a copy of the oscilloscope shots and the results of every run, see plan/ADR-001_database.md."""
+"""SQLite database: a copy of the oscilloscope shots and the current analysis of each shot, see plan/ADR-002_database.md.
+
+Computed waveforms are not stored: they are computed again from the raw shot and the stored choices
+(tau_A, C_g, amplitude, tau_B) with `process_withstand` / `process_breakdown`.
+"""
 
 import hashlib
 import re
 import sqlite3
+import dataclasses
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -10,7 +15,14 @@ from pathlib import Path
 import numpy as np
 
 from arccharcalc.io_lecroy import read_lecroy_header, read_shot
-from arccharcalc.pipeline import Breakdown, Withstand
+from arccharcalc.pipeline import (
+    Breakdown,
+    Withstand,
+    align_breakdown,
+    align_withstand,
+    process_breakdown,
+    process_withstand,
+)
 
 # Waveforms are stored as raw bytes of little-endian float64, exactly the numbers read_shot gives.
 # shortcut: float64 ~0.4 MB per channel and shot; if the file grows past ~10 GB, use float32/zlib or HDF5.
@@ -36,40 +48,40 @@ CREATE TABLE IF NOT EXISTS shot (
     c2 BLOB NOT NULL, c3 BLOB NOT NULL, c4 BLOB NOT NULL,  -- V, as recorded (no offset, no scaling)
     UNIQUE (campaign_id, level, number)
 );
-CREATE TABLE IF NOT EXISTS run (
-    id                INTEGER PRIMARY KEY,
-    started           TEXT NOT NULL,      -- local time "YYYY-MM-DD HH:MM:SS"
-    git_commit        TEXT NOT NULL,      -- code version; "-dirty" = uncommitted changes, "unknown" = no git
-    campaign_id       INTEGER NOT NULL REFERENCES campaign(id),
-    withstand_shot_id INTEGER NOT NULL REFERENCES shot(id)
+CREATE TABLE IF NOT EXISTS withstand_analysis (  -- one row per withstand shot: Phase A choices and values
+    shot_id       INTEGER PRIMARY KEY REFERENCES shot(id),
+    tau_a_us      REAL NOT NULL,          -- tau_A used (automatic or set by hand)
+    tau_a_auto_us REAL NOT NULL,          -- from align_withstand
+    cg_nf         REAL NOT NULL,          -- C_g used (C4)
+    cg_auto_nf    REAL NOT NULL,          -- from the Q-V fit at tau_a_us
+    up_kv         REAL NOT NULL,
+    t1_us         REAL NOT NULL,
+    saved         TEXT NOT NULL,          -- local time "YYYY-MM-DD HH:MM:SS"
+    git_commit    TEXT NOT NULL           -- code version; "-dirty" = uncommitted changes, "unknown" = no git
 );
-CREATE TABLE IF NOT EXISTS shot_result (  -- one row per run and shot (withstand and breakdown)
-    run_id       INTEGER NOT NULL REFERENCES run(id),
-    shot_id      INTEGER NOT NULL REFERENCES shot(id),
-    up_kv        REAL NOT NULL,
-    t1_us        REAL,                    -- NULL if the front does not reach 90 %
-    tau_us       REAL NOT NULL,           -- tau_A (withstand) or tau_B (breakdown)
-    amplitude_kv REAL,                    -- breakdown only: peak of the scaled reference
-    cg_c2_nf     REAL, cg_c4_nf REAL,     -- withstand only: C_g from the Q-V fit
-    PRIMARY KEY (run_id, shot_id)
+CREATE TABLE IF NOT EXISTS breakdown_analysis (  -- one row per breakdown shot: Phase B choices and values
+    shot_id           INTEGER PRIMARY KEY REFERENCES shot(id),
+    withstand_shot_id INTEGER NOT NULL REFERENCES withstand_analysis(shot_id),
+    tau_a_used_us     REAL NOT NULL,      -- tau_A of the withstand when saved; if it differs now, tau_B is stale
+    cg_used_nf        REAL NOT NULL,      -- C_g of the withstand when saved; the same check
+    amplitude_kv      REAL NOT NULL,      -- amplitude used (automatic or set by hand)
+    amplitude_auto_kv REAL NOT NULL,      -- from align_breakdown
+    tau_b_us          REAL NOT NULL,      -- tau_B used
+    tau_b_auto_us     REAL NOT NULL,      -- from align_breakdown, moved with tau_A as in the GUI
+    up_kv             REAL NOT NULL,
+    t1_us             REAL,               -- NULL if the front does not reach 90 %
+    saved             TEXT NOT NULL,
+    git_commit        TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS event (        -- fj, Ip1, ... of a breakdown shot
-    run_id   INTEGER NOT NULL REFERENCES run(id),
-    shot_id  INTEGER NOT NULL REFERENCES shot(id),
+CREATE TABLE IF NOT EXISTS event (        -- fj, Ip1, ... of a breakdown shot, as last saved
+    shot_id  INTEGER NOT NULL REFERENCES breakdown_analysis(shot_id),
     name     TEXT NOT NULL,
     t_us     REAL NOT NULL,               -- on t_sync
     u_kv     REAL NOT NULL,
     i_exc_a  REAL NOT NULL,
     q_exc_uc REAL NOT NULL,
     e_exc_mj REAL NOT NULL,
-    PRIMARY KEY (run_id, shot_id, name)
-);
-CREATE TABLE IF NOT EXISTS waveform (     -- computed waveforms, kept per run during development
-    run_id  INTEGER NOT NULL REFERENCES run(id),
-    shot_id INTEGER NOT NULL REFERENCES shot(id),
-    name    TEXT NOT NULL,                -- e.g. t_sync, u, i_exc (units: see Withstand / Breakdown in pipeline.py)
-    data    BLOB NOT NULL,
-    PRIMARY KEY (run_id, shot_id, name)
+    PRIMARY KEY (shot_id, name)
 );
 """
 
@@ -79,6 +91,9 @@ CHANNELS = ("C2", "C3", "C4")
 def connect(path: Path) -> sqlite3.Connection:
     """Open (or create) the database file and make sure the tables exist."""
     con = sqlite3.connect(path)
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'run'").fetchone():  # ADR-001 file: other event table
+        con.close()
+        raise ValueError(f"{path} has the old format (runs, ADR-001): migrate it to a new file first")
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
     return con
@@ -121,90 +136,127 @@ def _git_commit() -> str:
     return commit + ("-dirty" if status else "")
 
 
-def start_run(con: sqlite3.Connection, campaign: str, w_level: str, w_shot: int) -> int:
-    """Insert a new run (time, code version, withstand shot) and return its id."""
-    w_id = _shot_id(con, campaign, w_level, w_shot)
-    started = datetime.now().isoformat(sep=" ", timespec="seconds")
-    return con.execute(
-        "INSERT INTO run (started, git_commit, campaign_id, withstand_shot_id)"
-        " SELECT ?, ?, campaign_id, id FROM shot WHERE id = ?",
-        (started, _git_commit(), w_id),
-    ).lastrowid
+def _now() -> str:
+    """Local time as "YYYY-MM-DD HH:MM:SS"."""
+    return datetime.now().isoformat(sep=" ", timespec="seconds")
 
 
-def _save_waveforms(con: sqlite3.Connection, run_id: int, shot_id: int, waveforms: dict[str, np.ndarray]) -> None:
-    """Store computed waveforms of one shot in one run."""
-    con.executemany(
-        "INSERT INTO waveform (run_id, shot_id, name, data) VALUES (?, ?, ?, ?)",
-        [(run_id, shot_id, name, _blob(x)) for name, x in waveforms.items()],
-    )
+@dataclasses.dataclass
+class WithstandChoice:
+    """The stored Phase A choices of a withstand shot (the values are computed again from them)."""
+
+    tau_a: float  # μs, used
+    tau_a_auto: float  # μs, from align_withstand
+    c_g: float  # nF, used
+    c_g_auto: float  # nF, from the Q-V fit at tau_a
 
 
-def save_withstand(con: sqlite3.Connection, run_id: int, campaign: str, w: Withstand) -> None:
-    """Store the Phase A results of the withstand shot: Up, T1, tau_A, C_g and the waveforms t_sync, u, q_c4."""
+@dataclasses.dataclass
+class BreakdownChoice:
+    """The stored Phase B choices of a breakdown shot, and the withstand they were made against."""
+
+    w_level: str
+    w_shot: int
+    tau_a_used: float  # μs, tau_A of the withstand when saved
+    c_g_used: float  # nF, C_g of the withstand when saved
+    amplitude: float  # kV, used
+    amplitude_auto: float  # kV, from align_breakdown
+    tau_b: float  # μs, used
+    tau_b_auto: float  # μs, from align_breakdown (moved with tau_A)
+
+
+def save_withstand(con: sqlite3.Connection, campaign: str, w: Withstand, tau_a_auto: float, c_g_auto: float) -> None:
+    """Store (or replace) the Phase A analysis of the withstand shot: its choices, Up, T1, time and code version.
+
+    w is the result in use (w.tau, w.c_g may be set by hand). Call it inside `with con:`, together with the
+    breakdowns made against this withstand, so they never disagree.
+    """
     shot_id = _shot_id(con, campaign, w.level, w.shot)
     con.execute(
-        "INSERT INTO shot_result (run_id, shot_id, up_kv, t1_us, tau_us, cg_c2_nf, cg_c4_nf) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (run_id, shot_id, w.up, w.t1, w.tau, None, w.c_g),  # cg_c2_nf NULL: C_g only from C4 since 2026-11-24
+        "INSERT OR REPLACE INTO withstand_analysis (shot_id, tau_a_us, tau_a_auto_us, cg_nf, cg_auto_nf, up_kv, t1_us,"
+        " saved, git_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (shot_id, w.tau, tau_a_auto, w.c_g, c_g_auto, w.up, w.t1, _now(), _git_commit()),
     )
-    _save_waveforms(con, run_id, shot_id, {"t_sync": w.t_sync, "u": w.u, "q_c4": w.q})
 
 
-def save_breakdown(con: sqlite3.Connection, run_id: int, campaign: str, b: Breakdown) -> None:
-    """Store the results of one breakdown shot: Up, T1, tau_B, amplitude, the events and all waveforms."""
+def save_breakdown(
+    con: sqlite3.Connection, campaign: str, w: Withstand, b: Breakdown, amplitude_auto: float, tau_b_auto: float
+) -> None:
+    """Store (or replace) the analysis of one breakdown shot: its choices against withstand w, Up, T1 and the events.
+
+    The old events of the shot are deleted first, so an event that is gone now (e.g. no Ip2) does not stay.
+    """
     shot_id = _shot_id(con, campaign, b.level, b.shot)
+    w_id = _shot_id(con, campaign, w.level, w.shot)
+    con.execute("DELETE FROM event WHERE shot_id = ?", (shot_id,))
     con.execute(
-        "INSERT INTO shot_result (run_id, shot_id, up_kv, t1_us, tau_us, amplitude_kv) VALUES (?, ?, ?, ?, ?, ?)",
-        (run_id, shot_id, b.up, b.t1, b.tau, b.amplitude),
+        "INSERT OR REPLACE INTO breakdown_analysis (shot_id, withstand_shot_id, tau_a_used_us, cg_used_nf, amplitude_kv,"
+        " amplitude_auto_kv, tau_b_us, tau_b_auto_us, up_kv, t1_us, saved, git_commit)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (shot_id, w_id, w.tau, w.c_g, b.amplitude, amplitude_auto, b.tau, tau_b_auto, b.up, b.t1, _now(), _git_commit()),
     )
     con.executemany(
-        "INSERT INTO event (run_id, shot_id, name, t_us, u_kv, i_exc_a, q_exc_uc, e_exc_mj) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [(run_id, shot_id, name, ev["t"], ev["u"], ev["i_exc"], ev["q_exc"], ev["e_exc"]) for name, ev in b.events.items()],
+        "INSERT INTO event (shot_id, name, t_us, u_kv, i_exc_a, q_exc_uc, e_exc_mj) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(shot_id, name, ev["t"], ev["u"], ev["i_exc"], ev["q_exc"], ev["e_exc"]) for name, ev in b.events.items()],
     )
-    _save_waveforms(con, run_id, shot_id, b.waveforms)
 
 
-def _load_waveforms(con: sqlite3.Connection, run_id: int, shot_id: int) -> dict[str, np.ndarray]:
-    """Computed waveforms of one shot in one run, as {name: array} (read-only views of the stored bytes)."""
-    rows = con.execute("SELECT name, data FROM waveform WHERE run_id = ? AND shot_id = ?", (run_id, shot_id))
-    return {name: np.frombuffer(data, dtype=BLOB_DTYPE) for name, data in rows}
-
-
-def load_withstand(con: sqlite3.Connection, run_id: int) -> Withstand:
-    """Read back the withstand result of one run, as `process_withstand` returned it. ValueError if the run is missing."""
+def load_withstand_choice(con: sqlite3.Connection, campaign: str, level: str, number: int) -> WithstandChoice | None:
+    """The stored Phase A choices of a withstand shot, or None if it was never saved."""
     row = con.execute(
-        "SELECT s.id, s.level, s.number, r.up_kv, r.t1_us, r.tau_us, r.cg_c4_nf"
-        " FROM run JOIN shot_result r ON r.run_id = run.id AND r.shot_id = run.withstand_shot_id"
-        " JOIN shot s ON s.id = r.shot_id WHERE run.id = ?",
-        (run_id,),
+        "SELECT tau_a_us, tau_a_auto_us, cg_nf, cg_auto_nf FROM withstand_analysis WHERE shot_id = ?",
+        (_shot_id(con, campaign, level, number),),
     ).fetchone()
-    if row is None:
-        raise ValueError(f"Run {run_id} is not in the database")
-    shot_id, level, number, up, t1, tau, cg_c4 = row
-    wf = _load_waveforms(con, run_id, shot_id)
-    return Withstand(level, number, wf["t_sync"], wf["u"], up, cg_c4, tau, t1, wf.get("q_c4"))  # no q_c4 in old runs
+    return None if row is None else WithstandChoice(*row)
 
 
-def load_breakdowns(con: sqlite3.Connection, run_id: int) -> list[Breakdown]:
-    """Read back the breakdown results of one run, as `process_breakdown` returned them (ordered by level, shot)."""
-    rows = con.execute(
-        "SELECT s.id, s.level, s.number, r.up_kv, r.amplitude_kv, r.tau_us, r.t1_us"
-        " FROM run JOIN shot_result r ON r.run_id = run.id AND r.shot_id != run.withstand_shot_id"
-        " JOIN shot s ON s.id = r.shot_id WHERE run.id = ? ORDER BY CAST(s.level AS REAL), s.number",
-        (run_id,),
-    ).fetchall()
-    breakdowns = []
-    for shot_id, level, number, up, amplitude, tau, t1 in rows:
-        events = {
-            name: {"t": t, "u": u, "i_exc": i, "q_exc": q, "e_exc": e}
-            for name, t, u, i, q, e in con.execute(
-                "SELECT name, t_us, u_kv, i_exc_a, q_exc_uc, e_exc_mj FROM event"
-                " WHERE run_id = ? AND shot_id = ? ORDER BY t_us",
-                (run_id, shot_id),
-            )
-        }
-        breakdowns.append(Breakdown(level, number, up, amplitude, tau, t1, events, _load_waveforms(con, run_id, shot_id)))
-    return breakdowns
+def load_breakdown_choice(con: sqlite3.Connection, campaign: str, level: str, number: int) -> BreakdownChoice | None:
+    """The stored Phase B choices of a breakdown shot, or None if it was never saved."""
+    row = con.execute(
+        "SELECT s.level, s.number, a.tau_a_used_us, a.cg_used_nf, a.amplitude_kv, a.amplitude_auto_kv, a.tau_b_us,"
+        " a.tau_b_auto_us FROM breakdown_analysis a JOIN shot s ON s.id = a.withstand_shot_id WHERE a.shot_id = ?",
+        (_shot_id(con, campaign, level, number),),
+    ).fetchone()
+    return None if row is None else BreakdownChoice(*row)
+
+
+def resume_withstand(
+    con: sqlite3.Connection, campaign: str, level: str, number: int, polarity: int
+) -> tuple[Withstand, float, float]:
+    """Phase A of a withstand shot with its stored choices (tau_A, C_g), or the automatic ones if never saved.
+
+    Returns (w, tau_a_auto, c_g_auto): the result in use and the automatic values, as `save_withstand` takes them.
+    """
+    t_w, ch_w = load_shot(con, campaign, level, number)
+    choice = load_withstand_choice(con, campaign, level, number)
+    if choice is None:
+        tau_a = align_withstand(t_w, ch_w, polarity)
+        w = process_withstand(t_w, ch_w, level, number, polarity, tau_a)
+        return w, tau_a, w.c_g
+    w = process_withstand(t_w, ch_w, level, number, polarity, choice.tau_a)
+    c_g_auto = w.c_g  # the Q-V fit at the stored tau_A
+    return dataclasses.replace(w, c_g=choice.c_g), choice.tau_a_auto, c_g_auto
+
+
+def resume_breakdown(
+    con: sqlite3.Connection, campaign: str, level: str, number: int, polarity: int, w: Withstand
+) -> tuple[Breakdown, float, float, bool]:
+    """Phase B of a breakdown shot against withstand w, with its stored choices (amplitude, tau_B) or the automatic ones.
+
+    Stored choices are used only if they were made against the same withstand shot. If its tau_A changed since,
+    tau_B (and its automatic value) move by the same amount, as in the GUI, so the shot stays where it was on the
+    reference. Returns (b, amplitude_auto, tau_b_auto, stale): stale is True if tau_A or C_g of the withstand
+    changed since the save (the stored values in the database are then out of date: save again).
+    """
+    t, channels = load_shot(con, campaign, level, number)
+    choice = load_breakdown_choice(con, campaign, level, number)
+    if choice is None or (choice.w_level, choice.w_shot) != (w.level, w.shot):
+        amplitude, tau_b = align_breakdown(t, channels, level, polarity, w)
+        return process_breakdown(t, channels, level, number, polarity, w, amplitude, tau_b), amplitude, tau_b, False
+    shift = w.tau - choice.tau_a_used
+    stale = abs(shift) > 1e-9 or abs(w.c_g - choice.c_g_used) > 1e-9  # tolerance as GUI _manual
+    b = process_breakdown(t, channels, level, number, polarity, w, choice.amplitude, choice.tau_b + shift)
+    return b, choice.amplitude_auto, choice.tau_b_auto + shift, stale
 
 
 def campaign_polarity(con: sqlite3.Connection, campaign: str) -> int:

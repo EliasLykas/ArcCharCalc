@@ -3,8 +3,8 @@
 > Διάβασέ το στην αρχή κάθε session. Μόνο η τρέχουσα εικόνα· οι λεπτομέρειες αλλού:
 > - `plan/LOG.md`: ημερολόγιο (ευρήματα, αριθμοί, scripts, έλεγχοι) ανά ημερομηνία + το αρχικό πλάνο φάσεων. Ανοίγεται όταν χρειάζεται λεπτομέρεια.
 > - `plan/DECISIONS.md`: όλες οι αποφάσεις, χρονολογικά· ⛔ = αντικαταστάθηκε.
-> - `plan/ADR-001_database.md` (τοπικό, εκτός git): σχήμα της βάσης.
-> - Spec: η σημείωση της διαδικασίας του Excel στο vault (διαδρομή στο `../../CLAUDE.md`). Metadata: `../../data/raw/2024-04-15_56-1-2sheds_LI-1.2-50_pos/README.md`.
+> - `plan/ADR-001_database.md` (τοπικό, εκτός git): αρχική βάση· `plan/ADR-002_database.md` (τοπικό): τελική μορφή, χωρίς runs/κυματομορφές.
+> - Spec: η σημείωση της διαδικασίας του Excel στο vault (διαδρομή στο `../../CLAUDE.md`). Metadata: `../../data/raw/56-1-2sheds_LI-1.2-50_pos/README.md` (ο φάκελος έχασε την ημερομηνία· υπάρχει και `56-2-2sheds_LI-1.2-50_neg`).
 >
 > Όταν κλείνει ένα βήμα: ενημέρωσε το «Τώρα» (μία γραμμή), γράψε τις λεπτομέρειες στο `LOG.md`, τις αποφάσεις στο `DECISIONS.md`,
 > και άλλαξε την «Ισχύουσα μέθοδο» αν άλλαξε ο κώδικας. Ποτέ το όνομα του επιβλέποντα (το repo είναι στο GitHub).
@@ -22,6 +22,7 @@
 - 2026-12-03: GUI, μπάρα «Y scale» (×0,1…×10, γύρω από y = 0, δοκιμαστικά) και η αλλαγή shot κρατά zoom/κλίμακα/κέρσορα (patch `gui-y-scale`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
 - 2026-12-03: GUI Phase B: δύο νέα διαγράμματα (I_εκκ + Q_εκκ, I_C4 + Q_C4)· `plot_current_voltage` → γενική `plot_two_axes` (patch `plot-two-axes`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
 - 2026-12-03: GUI, κουμπί «Full view» μόνο στο «Q vs Q_g» (όλη η καταγραφή· Home = αρχικό ζουμ 0–6 µs) (2ο patch `gui-y-scale`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
+- 2026-12-03: ADR-002 (βάση χωρίς runs/κυματομορφές, μία ανάλυση ανά shot, επιλογή B χωρίς ιστορικό)· **όλα τα βήματα έγιναν** (`db.py`, CLI, export, GUI Run/Save, μετάβαση σε `../results/arccharcalc_adr002.sqlite`: 25,7 MB αντί 328· patch `db-current-analysis`, ΜΗ committed). Η παλιά βάση απορρίπτεται από το νέο κώδικα: μετά το patch αλλάζουν θέση τα δύο αρχεία (εντολές στο LOG). Λεπτομέρειες: LOG 2026-12-03.
 - **Επόμενο:** arc_i (πρώτα γράφημα της U μετά την κατάρρευση, μετά κανόνας) ή μία από τις αποφάσεις παρακάτω.
 - Τεστ (`pytest`, ερώτηση πριν το `uv add`): στο τέλος του project. Περιπτώσεις στο LOG (2026-11-20, «Πού είμαστε», σημείο 2).
 - Προσωρινό: xlsx export (`xlsx_export.py`, `openpyxl` dev). Σβήνεται με διαγραφή του αρχείου, του κλάδου `xlsx` στο `export` του `__init__.py` και `uv remove --dev openpyxl`.
@@ -29,8 +30,8 @@
 
 ## Ισχύουσα μέθοδος (όπως είναι στον κώδικα, 2026-12-01)
 Μονάδες: µs, kV, A, µC, nF, mJ. Όλα τα μεγέθη με πρόσημο πολικότητας εφαρμοσμένο (θετικά).
-- **Εντολές:** `uv run arccharcalc import <db> <campaign dir> <±1>` · `<db> <campaign> <level> <shot> <w level> <w shot>` · `show <db> <run>` ·
-  `export <db> <run> <dir> [csv|xlsx]` · `gui [db]` (και `arccharcalc-gui`). Βάση: `../results/arccharcalc.sqlite`· τα raw διαβάζονται μόνο στο `import`.
+- **Εντολές:** `uv run arccharcalc import <db> <campaign dir> <±1>` · `<db> <campaign> <level> <shot> <w level> <w shot>` (αποθηκεύει, κρατά τις αποθηκευμένες αποφάσεις) · `show <db> <campaign>` ·
+  `export <db> <campaign> <dir> [csv|xlsx]` · `gui [db]` (και `arccharcalc-gui`). Βάση: `../results/arccharcalc.sqlite`· τα raw διαβάζονται μόνο στο `import`.
 - **Πολικότητα:** της campaign, δίνεται στο import.
 - **Offset** (`processing.py`): μέσος όρος από την αρχή της καταγραφής ως onset − `ONSET_MARGIN_US` 0,2 µs· onset από το C3 (βάση πρώτα `BASELINE_US` 2 µs, `ONSET_SIGMAS` 8σ,
   `ONSET_SAMPLES` 20)· **ένα παράθυρο ανά shot** (`offset_window_end` από C3) για C2, C3, C4.
@@ -52,9 +53,10 @@
   - **li** (έναυση λήντερ, πρώην zc): αρχή του τελευταίου τμήματος dI/dt > 0 (SG `LI_WINDOW_US` 1 µs) του I_C2 − I_c, από `LI_SEARCH_FROM_US` 0 ως
     min(fj, πρώτο C2 ≥ `LI_C2_CEILING` 95 % max μετά το `LI_SEARCH_FROM_US`)· `None` αν η άνοδος τρέχει ήδη στην αρχή ή αν dI/dt ≤ 0 στο τέλος.
   - **arc_i:** δεν υπάρχει ακόμα (ορισμός: η U αρχίζει να πέφτει εκθετικά, Αγγελή–Κναή 2022 §3.1.4).
-- **Βάση** (`db.py`): πίνακες shot/raw, `run`, `shot_result`, `event`, `waveform` (κυματομορφές **ανά run** όσο κρατά το development)· ένα run σε μία συναλλαγή, με git commit (`-dirty`).
+- **Βάση** (`db.py`, ADR-002): `campaign`, `shot` (raw), `withstand_analysis`, `breakdown_analysis` (μία γραμμή ανά shot: τελική + αυτόματη τιμή τ_A, C_g, πλάτους, τ_B, Up, T1, git commit), `event`·
+  **χωρίς** runs και κυματομορφές (ξαναϋπολογίζονται με `resume_withstand`/`resume_breakdown`: αποθηκευμένες αποφάσεις ή αυτόματες· τ_B μετακινείται με το τ_A)· Save = αντικατάσταση σε μία συναλλαγή.
 - **GUI** (`gui.py`): Run = αντοχή + όλα τα επιλεγμένα shots· `align_*` μία φορά, μετά κάθε κλικ ξανατρέχει μόνο το `process_*`.
-  Διορθώσεις: τ_A (μετακινεί και όλα τα τ_B), C_g (Phase A), τ_B, πλάτος (Phase B)· κουμπιά (1/10 ns, 0,1/1 pF, 0,1/1 kV) ή πεδίο τιμής· `*` = με το χέρι. Save = νέο run.
+  Διορθώσεις: τ_A (μετακινεί και όλα τα τ_B), C_g (Phase A), τ_B, πλάτος (Phase B)· κουμπιά (1/10 ns, 0,1/1 pF, 0,1/1 kV) ή πεδίο τιμής· `*` = με το χέρι. Run = από τις αποθηκευμένες τιμές κάθε shot (`resume_*`· αυτόματες αν δεν σώθηκε ποτέ· προειδοποίηση αν άλλαξε η αντοχή μετά το Save). Save = αντικατάσταση της ανάλυσης κάθε shot.
 
 ## Περιμένουν απόφαση του χρήστη
 1. **Κανόνας li:** SG 1 µs (κώδικας) ή συνέλιξη ή μέγιστη μέση κλίση (σε σχόλιο στην `t_steady_rise`). Στοιχεία: LOG 2026-11-20 (5b), 2026-11-28· «Αποφάσεις που περιμένουν» στο παράρτημα του LOG.

@@ -6,22 +6,23 @@ from arccharcalc.db import (
     campaign_polarity,
     connect,
     import_campaign,
-    load_breakdowns,
-    load_shot,
-    load_withstand,
+    list_shots,
+    load_breakdown_choice,
+    load_withstand_choice,
+    resume_breakdown,
+    resume_withstand,
     save_breakdown,
     save_withstand,
-    start_run,
 )
 from arccharcalc.gui import run as run_gui
-from arccharcalc.pipeline import align_breakdown, align_withstand, process_breakdown, process_withstand
+from arccharcalc.pipeline import Breakdown, Withstand
 from arccharcalc.report import export_csv, plot_run, print_run
 
 USAGE = ("usage: arccharcalc <database file> <campaign> <level> <shot> <withstand level> <withstand shot>\n"
          "   or: arccharcalc gui [database file]\n"
          "   or: arccharcalc import <database file> <campaign folder> <polarity>\n"
-         "   or: arccharcalc show <database file> <run id>\n"
-         "   or: arccharcalc export <database file> <run id> <output folder> [csv|xlsx]")
+         "   or: arccharcalc show <database file> <campaign>\n"
+         "   or: arccharcalc export <database file> <campaign> <output folder> [csv|xlsx]")
 
 
 def _open_existing(db_file: str) -> sqlite3.Connection:
@@ -31,28 +32,51 @@ def _open_existing(db_file: str) -> sqlite3.Connection:
     return connect(Path(db_file))
 
 
-def _show_run(con: sqlite3.Connection, run_id: int) -> None:
-    """Print and plot one run, read back from the database."""
-    w = load_withstand(con, run_id)
-    breakdowns = load_breakdowns(con, run_id)
-    print_run(w, breakdowns)
-    plot_run(w, breakdowns)
+def _saved(con: sqlite3.Connection, campaign: str) -> list[tuple[Withstand, list[Breakdown]]]:
+    """All saved analyses of a campaign, computed again from the stored choices: one (withstand, breakdowns) per
+    saved withstand shot. Prints a warning for a breakdown saved before its withstand changed (save it again)."""
+    polarity = campaign_polarity(con, campaign)
+    shots = list_shots(con, campaign)
+    groups = []
+    for w_level, w_number, is_w in shots:
+        if not is_w or load_withstand_choice(con, campaign, w_level, w_number) is None:
+            continue
+        w = resume_withstand(con, campaign, w_level, w_number, polarity)[0]
+        breakdowns = []
+        for level, number, is_w in shots:
+            choice = None if is_w else load_breakdown_choice(con, campaign, level, number)
+            if choice is None or (choice.w_level, choice.w_shot) != (w_level, w_number):
+                continue
+            b, _, _, stale = resume_breakdown(con, campaign, level, number, polarity, w)
+            if stale:
+                print(f"Warning: {level}/{number:05d} was saved before tau_A or C_g of its withstand changed; save it again")
+            breakdowns.append(b)
+        groups.append((w, breakdowns))
+    if not groups:
+        raise ValueError(f"Nothing saved for campaign {campaign}")
+    return groups
+
+
+def _name(campaign: str, w: Withstand) -> str:
+    """Prefix of exported files: campaign and withstand shot, e.g. 56-1-2sheds_LI-1.2-50_pos_w11kV-00000."""
+    return f"{campaign}_w{w.level}kV-{w.shot:05d}"
 
 
 def main() -> None:
     """Command line entry point (`uv run arccharcalc ...`): import, process, gui, show or export, from sys.argv."""
     # Copy a campaign into the database (the raw CSVs are only read here):
-    #   arccharcalc import ../results/arccharcalc.sqlite ../data/raw/2024-04-15_56-1-2sheds_LI-1.2-50_pos +1
-    # Process one breakdown shot against the withstand shot of the same campaign (all 6 arguments required):
-    #   arccharcalc ../results/arccharcalc.sqlite 2024-04-15_56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
+    #   arccharcalc import ../results/arccharcalc.sqlite ../data/raw/56-1-2sheds_LI-1.2-50_pos +1
+    # Process one breakdown shot against a withstand shot of the same campaign and save it (all 6 arguments required).
+    # Stored choices (e.g. corrected in the GUI) are kept; shots never saved get the automatic values:
+    #   arccharcalc ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
     # Open the GUI (correct tau_A, C_g, tau_B, amplitude by hand; the database can also be chosen in the window):
     #   arccharcalc gui ../results/arccharcalc.sqlite
-    # Print and plot a stored run again:
-    #   arccharcalc show ../results/arccharcalc.sqlite 1
-    # Write the computed waveforms of a stored run to CSV, one file per shot (for checks in Excel):
-    #   arccharcalc export ../results/arccharcalc.sqlite 1 ../results/csv
-    # or all shots of the run in one .xlsx with Excel charts (temporary, see xlsx_export.py):
-    #   arccharcalc export ../results/arccharcalc.sqlite 1 ../results/xlsx xlsx
+    # Print and plot everything saved for a campaign (computed again from the stored choices):
+    #   arccharcalc show ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos
+    # Write the computed waveforms of everything saved for a campaign to CSV, one file per shot (for checks in Excel):
+    #   arccharcalc export ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos ../results/csv
+    # or one .xlsx per withstand shot with Excel charts (temporary, see xlsx_export.py):
+    #   arccharcalc export ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos ../results/xlsx xlsx
 
     if len(sys.argv) > 1 and sys.argv[1] == "import":
         if len(sys.argv) < 5:
@@ -71,8 +95,11 @@ def main() -> None:
         if len(sys.argv) < 4:
             raise ValueError(USAGE)
         con = _open_existing(sys.argv[2])
-        _show_run(con, int(sys.argv[3]))
+        groups = _saved(con, sys.argv[3])
         con.close()
+        for w, breakdowns in groups:
+            print_run(w, breakdowns)
+            plot_run(w, breakdowns)
         return
 
     if len(sys.argv) > 1 and sys.argv[1] == "export":
@@ -82,15 +109,17 @@ def main() -> None:
         if fmt not in ("csv", "xlsx"):
             raise ValueError(USAGE)
         con = _open_existing(sys.argv[2])
-        run_id = int(sys.argv[3])
-        w, breakdowns = load_withstand(con, run_id), load_breakdowns(con, run_id)
+        campaign = sys.argv[3]
+        groups = _saved(con, campaign)
         con.close()
-        if fmt == "xlsx":
-            from arccharcalc.xlsx_export import export_xlsx  # imported here: openpyxl is only a dev dependency
+        paths = []
+        for w, breakdowns in groups:
+            if fmt == "xlsx":
+                from arccharcalc.xlsx_export import export_xlsx  # imported here: openpyxl is only a dev dependency
 
-            paths = [export_xlsx(w, breakdowns, Path(sys.argv[4]), run_id)]
-        else:
-            paths = export_csv(w, breakdowns, Path(sys.argv[4]), run_id)
+                paths.append(export_xlsx(w, breakdowns, Path(sys.argv[4]), _name(campaign, w)))
+            else:
+                paths += export_csv(w, breakdowns, Path(sys.argv[4]), _name(campaign, w))
         for p in paths:
             print(f"Wrote {p}")
         return
@@ -100,16 +129,12 @@ def main() -> None:
     db_file, campaign, level, shot, w_level, w_shot = sys.argv[1:7]
     con = _open_existing(db_file)
     polarity = campaign_polarity(con, campaign)
-    with con:  # one transaction: the whole run is stored, or nothing if anything fails
-        run_id = start_run(con, campaign, w_level, int(w_shot))
-        t_w, ch_w = load_shot(con, campaign, w_level, int(w_shot))
-        tau_a = align_withstand(t_w, ch_w, polarity)
-        withstand = process_withstand(t_w, ch_w, w_level, int(w_shot), polarity, tau_a)
-        save_withstand(con, run_id, campaign, withstand)
-        t, channels = load_shot(con, campaign, level, int(shot))
-        amplitude, tau_b = align_breakdown(t, channels, level, polarity, withstand)
-        breakdown = process_breakdown(t, channels, level, int(shot), polarity, withstand, amplitude, tau_b)
-        save_breakdown(con, run_id, campaign, breakdown)
-    print(f"\nStored as run {run_id} in {db_file}")
-    _show_run(con, run_id)  # what is printed and plotted is what the database holds
+    w, tau_a_auto, c_g_auto = resume_withstand(con, campaign, w_level, int(w_shot), polarity)
+    b, amplitude_auto, tau_b_auto, _ = resume_breakdown(con, campaign, level, int(shot), polarity, w)
+    with con:  # one transaction: both rows are stored, or nothing if anything fails
+        save_withstand(con, campaign, w, tau_a_auto, c_g_auto)
+        save_breakdown(con, campaign, w, b, amplitude_auto, tau_b_auto)
     con.close()
+    print(f"\nSaved {level}/{int(shot):05d} (withstand {w_level}/{int(w_shot):05d}) in {db_file}")
+    print_run(w, [b])
+    plot_run(w, [b])

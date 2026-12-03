@@ -1,4 +1,4 @@
-"""Print, plot and export the results of one run, from what is stored in the database (see `db.load_withstand`, `db.load_breakdowns`)."""
+"""Print, plot and export the results of one withstand shot and its breakdown shots (e.g. computed again from the stored choices, see `db.resume_withstand`, `db.resume_breakdown`)."""
 
 from pathlib import Path
 
@@ -88,20 +88,20 @@ def _write_csv(path: Path, waveforms: dict[str, np.ndarray], names: list[str]) -
                header=header, comments="")  # comments="": no "# " before the header, so Excel reads it as a row
 
 
-def export_csv(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, run_id: int) -> list[Path]:
-    """Write the computed waveforms of one run to CSV, one file per shot, and return the paths written.
+def export_csv(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, name: str) -> list[Path]:
+    """Write the computed waveforms of a withstand and its breakdowns to CSV, one file per shot, and return the paths written.
 
     Format as the raw LeCroy CSVs (`,` separator, `.` decimal), 10 significant digits. Withstand: t_sync, u;
-    breakdown: all CSV_COLUMNS. Files `run-<id>_<level>kV_<shot>[_withstand].csv` in out_dir (created if missing,
-    files of the same run are overwritten).
+    breakdown: all CSV_COLUMNS. Files `<name>_<level>kV_<shot>[_withstand].csv` in out_dir (created if missing,
+    files with the same name are overwritten).
     """
     # shortcut: CSV only for checks in Excel; drop it or move the format to the .toml config if it stays.
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"run-{run_id}_{w.level}kV_{w.shot:05d}_withstand.csv"
+    path = out_dir / f"{name}_{w.level}kV_{w.shot:05d}_withstand.csv"
     _write_csv(path, {"t_sync": w.t_sync, "u": w.u}, ["t_sync", "u"])
     paths = [path]
     for b in breakdowns:
-        path = out_dir / f"run-{run_id}_{b.level}kV_{b.shot:05d}.csv"
+        path = out_dir / f"{name}_{b.level}kV_{b.shot:05d}.csv"
         _write_csv(path, b.waveforms, list(CSV_COLUMNS))
         paths.append(path)
     return paths

@@ -281,9 +281,11 @@ respond. Errors appear in a message box; the full traceback is printed in the te
    automatic values. A shot that fails (e.g. no current peak) is skipped and listed in a warning;
    the others are kept. The table shows per shot: Up, amplitude, τ_B, T1 and the times of
    fj, Ip1, Ip2, li. The line above it shows the withstand: Up, T1, τ_A, C_g.
-7. **Save run.** Stores the withstand and all shots, with their current values (manual corrections
-   included), as a new run in the database. Nothing is stored until you press it, and every Save
-   makes a new run (old runs are kept). The message gives the run number.
+7. **Save.** Stores the withstand and all shots, with their current values (manual corrections
+   included) and the automatic ones. The database keeps one analysis per shot: saving a shot again
+   replaces what was saved before (no history; the code version is stored with it). Nothing is
+   stored until you press it. Computed waveforms are not stored: they are computed again from the
+   raw shot and the stored values.
 
 A `*` next to a value means it was set by hand. `-` means the event or value was not found.
 
@@ -354,22 +356,27 @@ Everything the GUI does without manual corrections can also be done from the ter
 ```
 uv run arccharcalc import <db> <campaign folder> <+1|-1>
 uv run arccharcalc <db> <campaign> <level> <shot> <withstand level> <withstand shot>
-uv run arccharcalc show <db> <run id>
-uv run arccharcalc export <db> <run id> <output folder> [csv|xlsx]
+uv run arccharcalc show <db> <campaign>
+uv run arccharcalc export <db> <campaign> <output folder> [csv|xlsx]
 ```
 
 Example (`<campaign>` is the folder name, `<shot>` the number without leading zeros):
 
 ```
-uv run arccharcalc import ../results/arccharcalc.sqlite ../data/raw/2024-04-15_56-1-2sheds_LI-1.2-50_pos +1
-uv run arccharcalc ../results/arccharcalc.sqlite 2024-04-15_56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
-uv run arccharcalc show ../results/arccharcalc.sqlite 1
-uv run arccharcalc export ../results/arccharcalc.sqlite 1 ../results/csv
+uv run arccharcalc import ../results/arccharcalc.sqlite ../data/raw/56-1-2sheds_LI-1.2-50_pos +1
+uv run arccharcalc ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
+uv run arccharcalc show ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos
+uv run arccharcalc export ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos ../results/csv
 ```
 
-`show` prints and plots a saved run (e.g. one saved from the GUI). `export` writes the computed
-waveforms of a run, one CSV per shot; `xlsx` (one workbook with charts) is temporary and needs the
-dev dependencies (`uv sync` installs them).
+The processing command saves the shot and its withstand; values saved before (e.g. corrected in
+the GUI) are kept, shots never saved get the automatic values. `show` prints and plots everything
+saved for a campaign, and `export` writes its computed waveforms, one CSV per shot named
+`<campaign>_w<withstand>_<level>kV_<shot>.csv`; `xlsx` (one workbook per withstand, with charts) is
+temporary and needs the dev dependencies (`uv sync` installs them). Both warn about a shot saved
+before the τ_A or C_g of its withstand changed: save it again.
+
+A database made before 2026-12-03 (with runs) is refused: it has to be migrated to a new file.
 
 ## 5. Known limits
 

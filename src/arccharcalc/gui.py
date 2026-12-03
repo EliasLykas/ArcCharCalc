@@ -1,5 +1,6 @@
 """Tkinter GUI (Phase 7): run a campaign, correct tau_A, C_g, tau_B and the amplitude by hand, see each change at
-once, and store everything as one run. The automatic values come from `align_*` once; every click only re-runs
+once, and save it (one analysis per shot, replaced on every Save). Run starts from the saved values of each shot
+(`resume_*`), or from the automatic ones (`align_*`) if it was never saved; every click only re-runs
 `process_*` (no `match`)."""
 
 import dataclasses
@@ -24,16 +25,15 @@ from arccharcalc.db import (
     list_campaigns,
     list_shots,
     load_shot,
+    resume_breakdown,
+    resume_withstand,
     save_breakdown,
     save_withstand,
-    start_run,
 )
 from arccharcalc.generator import double_exp_pu
 from arccharcalc.pipeline import (
     Breakdown,
     Withstand,
-    align_breakdown,
-    align_withstand,
     process_breakdown,
     process_withstand,
 )
@@ -171,7 +171,7 @@ class App:
         row = ttk.Frame(tab)
         row.pack(fill="x", pady=4)
         ttk.Button(row, text="Run", command=self._run).pack(side="left")
-        ttk.Button(row, text="Save run", command=self._save).pack(side="left", padx=4)
+        ttk.Button(row, text="Save", command=self._save).pack(side="left", padx=4)
 
         self.w_label = ttk.Label(tab, text="")
         self.w_label.pack(anchor="w")
@@ -454,24 +454,26 @@ class App:
 
         self._busy(True)
         t_w, ch_w = load_shot(self.con, campaign, w_level, w_number)
-        tau_a = align_withstand(t_w, ch_w, polarity)
-        w = process_withstand(t_w, ch_w, w_level, w_number, polarity, tau_a)
-        shots, failed = {}, []
+        w, tau_a_auto, c_g_auto = resume_withstand(self.con, campaign, w_level, w_number, polarity)  # saved or automatic
+        shots, failed, stale = {}, [], []
         for level, number in chosen:
             t, channels = load_shot(self.con, campaign, level, number)
             try:
-                amplitude, tau_b = align_breakdown(t, channels, level, polarity, w)
-                result = process_breakdown(t, channels, level, number, polarity, w, amplitude, tau_b)
+                result, amplitude_auto, tau_auto, old = resume_breakdown(self.con, campaign, level, number, polarity, w)
             except ValueError as e:  # e.g. no current peak: skip this shot, keep the others
                 failed.append(f"{_key(level, number)}: {e}")
                 continue
-            shots[_key(level, number)] = _Shot(level, number, t, channels, amplitude, tau_b, amplitude, tau_b, result)
+            if old:
+                stale.append(_key(level, number))
+            shots[_key(level, number)] = _Shot(level, number, t, channels, amplitude_auto, tau_auto,
+                                               result.amplitude, result.tau, result)
         self._busy(False)
 
         # Only now replace the old results: a failed Run leaves them as they were.
         self.campaign, self.polarity = campaign, polarity
         self.w_raw = (t_w, ch_w, w_level, w_number)
-        self.w, self.tau_a_auto, self.c_g_auto, self.c_g = w, tau_a, w.c_g, None
+        self.w, self.tau_a_auto, self.c_g_auto = w, tau_a_auto, c_g_auto
+        self.c_g = w.c_g if _manual(w.c_g, c_g_auto) else None  # None: C_g follows the Q-V fit when tau_A changes
         self.shots = shots
         self.shot_box.config(values=list(shots))
         if shots:
@@ -483,6 +485,9 @@ class App:
         self._draw_b(keep_view=False)
         if failed:
             messagebox.showwarning("Run", "Skipped:\n" + "\n".join(failed))
+        if stale:
+            messagebox.showwarning("Run", "Saved before tau_A or C_g of the withstand changed (tau_B moved with tau_A);"
+                                          " press Save to update them:\n" + "\n".join(stale))
 
     def _result(self, s: _Shot) -> Breakdown:
         """The result of a shot with its current values; processed again only if something changed."""
@@ -520,18 +525,19 @@ class App:
         self._busy(False)
 
     def _save(self) -> None:
-        """Store the withstand and all breakdown shots, with their current values, as one run (one transaction)."""
+        """Store the withstand and all breakdown shots with their current and automatic values (one transaction).
+        A shot saved before is replaced."""
         if self.w is None:
             raise ValueError("Nothing to save: press Run first")
         self._busy(True)
         results = [self._result(s) for s in self.shots.values()]  # process changed shots before the transaction
         with self.con:  # all or nothing
-            run_id = start_run(self.con, self.campaign, self.w.level, self.w.shot)
-            save_withstand(self.con, run_id, self.campaign, self.w)
-            for b in results:
-                save_breakdown(self.con, run_id, self.campaign, b)
+            save_withstand(self.con, self.campaign, self.w, self.tau_a_auto, self.c_g_auto)
+            for s, b in zip(self.shots.values(), results):  # results are in the order of self.shots
+                save_breakdown(self.con, self.campaign, self.w, b, s.amplitude_auto, s.tau_auto)
         self._busy(False)
-        messagebox.showinfo("Save", f"Stored as run {run_id}.\nShow it with: uv run arccharcalc show <database> {run_id}")
+        messagebox.showinfo("Save", f"Saved the withstand and {len(results)} shots (replacing what was saved before).\n"
+                                    f"Show them with: uv run arccharcalc show <database> {self.campaign}")
 
     def _refresh_current_tab(self) -> None:
         """Bring the tab just opened up to date (values may have changed on another tab)."""

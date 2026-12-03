@@ -1,4 +1,4 @@
-"""Export one run to a single .xlsx file: a summary sheet and one sheet per shot with all its samples and Excel charts."""
+"""Export a withstand shot and its breakdown shots to a single .xlsx file: a summary sheet and one sheet per shot with all its samples and Excel charts."""
 # shortcut: temporary xlsx export for tests; delete this module, its CLI option and the dev dependency openpyxl when no longer needed.
 
 from pathlib import Path
@@ -140,8 +140,8 @@ def _breakdown_sheet(wb: Workbook, w: Withstand, b: Breakdown) -> None:
     ], "R")
 
 
-def export_xlsx(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, run_id: int) -> Path:
-    """Write one run to `run-<id>.xlsx` in out_dir (created if missing, overwritten) and return its path.
+def export_xlsx(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, name: str) -> Path:
+    """Write a withstand and its breakdowns to `<name>.xlsx` in out_dir (created if missing, overwritten) and return its path.
 
     Sheets: "summary", the withstand and one per breakdown shot. Every sample is written as stored (no thinning),
     with the Excel charts of `report.plot_run` next to the data.
@@ -152,6 +152,6 @@ def export_xlsx(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, run_id
     _withstand_sheet(wb, w)
     for b in breakdowns:
         _breakdown_sheet(wb, w, b)
-    path = out_dir / f"run-{run_id}.xlsx"
+    path = out_dir / f"{name}.xlsx"
     wb.save(path)
     return path

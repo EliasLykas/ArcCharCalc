@@ -425,6 +425,44 @@
 - **README ανανεώθηκε** (αίτημα χρήστη, patch `readme-gui`, ΜΗ committed): §1.5 και §3 το `.venv\Scripts\arccharcalc-gui.exe` (φτιάχνεται από το `uv sync` λόγω
   `[project.gui-scripts]`· μόνο launcher, δεν μεταφέρεται, χωρίς τερματικό άρα χωρίς traceback, Smart App Control)· §3.3 τα γραφήματα «I_exc and Q_exc», «Current and charge (C4)»·
   §3.5 μπάρα «Y scale» και τι κρατιέται στην αλλαγή shot/γραφήματος (από το `gui.py` του main και το LOG 2026-12-03). Ημερομηνία κατάστασης 2026-12-03.
+- **Βάση, ADR-002 βήμα 1: `db.py` χωρίς runs και κυματομορφές** (απόφαση χρήστη B, χωρίς ιστορικό· background session, worktree `db-current-analysis`).
+  - Παλιά βάση (μέτρηση πριν την αλλαγή): 47 runs, 303 MB, `waveform` 286 MB (714 γραμμές), raw 16 MB.
+  - Φεύγουν `run`, `shot_result`, `waveform`, `start_run`, `load_withstand`, `load_breakdowns`. Νέοι `withstand_analysis`, `breakdown_analysis` (PK `shot_id`), `event` με PK `(shot_id, name)`.
+    `save_withstand(con, campaign, w, tau_a_auto, c_g_auto)`, `save_breakdown(con, campaign, w, b, amplitude_auto, tau_b_auto)`: `INSERT OR REPLACE`, τα γεγονότα σβήνονται πρώτα.
+    `load_withstand_choice` / `load_breakdown_choice` → dataclass `WithstandChoice` / `BreakdownChoice` ή `None`. Επιπλέον του ADR: `cg_used_nf` δίπλα στο `tau_a_used_us` (και το C_g παλιώνει μια διάσπαση).
+    Ο `connect` αρνείται αρχείο με πίνακα `run` (ADR-001), αλλιώς ο παλιός `event` θα έμενε με άλλο σχήμα.
+  - Έλεγχος (`$CLAUDE_JOB_DIR/tmp/check_db_step1.py`, προσωρινή βάση, import του `56-1-2sheds_LI-1.2-50_pos`: 16 shots): 1ο Save 1/15/50 γραμμές, 2ο Save (C_g +1 pF, τ_B +0,01 µs) 1/15/49 (αντικατάσταση· ένα γεγονός χάθηκε και σβήστηκε)·
+    ξαναϋπολογισμός από τις αποθηκευμένες αποφάσεις = αποθηκευμένα Up, T1, γεγονότα (`==`, 15/15)· 25,7 MB· η παλιά `results/arccharcalc.sqlite` απορρίπτεται χωρίς εγγραφή.
+  - **Το πρόγραμμα δεν τρέχει μέχρι το βήμα 2**: το `__init__.py` (και το `gui.py`) εισάγουν συναρτήσεις που έφυγαν (`ImportError`). Το test φόρτωσε το πακέτο χωρίς `__init__.py`.
+  - Παρατήρηση: ο φάκελος του campaign στο `data/raw/` λέγεται πλέον `56-1-2sheds_LI-1.2-50_pos` (χωρίς ημερομηνία) και υπάρχει και `56-2-2sheds_LI-1.2-50_neg`· οι διαδρομές στο PLAN είναι παλιές.
+- **Βάση, ADR-002 βήμα 2: CLI, export και Save του GUI χωρίς runs** (ίδιο worktree· το πρόγραμμα φορτώνει ξανά).
+  - `db.py`: `resume_withstand(con, campaign, level, number, polarity) -> (w, tau_a_auto, c_g_auto)` και `resume_breakdown(..., w) -> (b, amplitude_auto, tau_b_auto, stale)`:
+    αποθηκευμένες αποφάσεις αν υπάρχουν (και, για διάσπαση, ίδιο shot αντοχής), αλλιώς `align_*`. Αν άλλαξε το τ_A της αντοχής μετά το Save, τ_B και τ_B_auto μετακινούνται όσο το τ_A (όπως στο GUI)· `stale` = άλλαξε τ_A ή C_g (ανοχή 1e-9).
+  - `__init__.py`: `show <db> <campaign>`, `export <db> <campaign> <dir> [csv|xlsx]` (όλα τα αποθηκευμένα, ανά αντοχή, ξαναϋπολογισμένα· προειδοποίηση για `stale`)·
+    η εντολή επεξεργασίας αποθηκεύει αντοχή + shot **κρατώντας τις αποθηκευμένες αποφάσεις** (αλλιώς θα έσβηνε χειροκίνητες διορθώσεις).
+  - `report.export_csv`, `xlsx_export.export_xlsx`: `name` αντί για `run_id` (αρχεία `<campaign>_w<level>kV-<shot>_…`). GUI: `_save` με τις νέες κλήσεις, κουμπί «Save». README §3.1 (7), §4.
+  - Έλεγχος (`$CLAUDE_JOB_DIR/tmp/check_db_step2.py`, αντίγραφο της βάσης του βήματος 1 με χειροκίνητο C_g +1 pF και τ_B +0,01 µs): `show` χωρίς προειδοποίηση·
+    εντολή επεξεργασίας στο 15.5/00001: αποφάσεις αντοχής και διασπάσεων ίδιες πριν/μετά· `export` csv: 16 αρχεία με το νέο όνομα· τ_A +0,01 µs στη βάση → 15 προειδοποιήσεις·
+    GUI σε κρυφό παράθυρο (Run, C_g +0,1 pF, Save): `cg_nf − cg_auto_nf` = 0,1 pF, 1 + 15 γραμμές (αντικατάσταση). **Δεν ελέγχθηκε:** `export … xlsx`, GUI με πραγματικά κλικ.
+  - Η υπάρχουσα `results/arccharcalc.sqlite` (runs) **απορρίπτεται** από το νέο κώδικα μέχρι τη μετάβαση (βήμα 4).
+- **Βάση, ADR-002 βήματα 3–6** (ο χρήστης ζήτησε όλα μαζί, ερώτηση μόνο αν χρειαστεί).
+  - Βήμα 3, GUI: το `_run` καλεί `resume_withstand` / `resume_breakdown` (αποθηκευμένες ή αυτόματες τιμές)· `self.c_g` = αποθηκευμένο C_g μόνο αν διαφέρει από το fit (αλλιώς ακολουθεί το fit όταν αλλάζει το τ_A)·
+    προειδοποίηση για shots σωσμένα πριν αλλάξει η αντοχή. Τα `align_*` δεν εισάγονται πια στο `gui.py`.
+    Έλεγχος (`$CLAUDE_JOB_DIR/tmp/check_db_step3.py`, κρυφό παράθυρο): χειροκίνητο C_g επανέρχεται με `*`· τ_B +1 ns με το χέρι → Save → νέο παράθυρο: ίδιο τ_B και τ_B_auto·
+    shot χωρίς αποθήκευση → αυτόματες τιμές· τ_A της αντοχής +0,01 µs στη βάση → 1 προειδοποίηση για 15 shots, κάθε τ_B +0,01 µs. Δεν ελέγχθηκε με πραγματικά κλικ.
+  - Βήμα 4, μετάβαση: η παλιά βάση είχε 2 campaigns (`2024-04-15_…` με τα 47 runs, και το νέο όνομα), 16 shots με **ίδιο SHA-256** με τα τωρινά raw.
+    Χειροκίνητες τιμές στα παλιά runs: καμία στα 40–46 (C_g 19,004 pF = αυτόματο της παλιάς μεθόδου από το onset)· στο run 47 τ_A −0,075116 (αυτόματο −0,075162), C_g 18,194 (18,127), πλάτος 15.5/00003 146,717 (146,715),
+    διαφορετικά από το αυτόματο και με τον κώδικα του `37cfe61`. **Ο χρήστης: «καταλάθος μάλλον»** → δεν μεταφέρθηκαν.
+    Νέα βάση `../results/arccharcalc_adr002.sqlite` (`$CLAUDE_JOB_DIR/tmp/migrate_adr002.py`): import του `56-1-2sheds_LI-1.2-50_pos` (+1, 16 shots), αυτόματη ανάλυση της αντοχής 11/00000
+    (τ_A −0,075162 µs, C_g 18,127 pF) και των 9 shots που είχαν σωθεί σε run (όχι 50, 70 kV, που δεν σώθηκαν ποτέ· όχι το αρνητικό campaign). 25,7 MB (παλιά 328,4 MB). Η παλιά δεν αγγίχτηκε.
+  - Βήμα 5, έλεγχος: Up και C4 peak = README των raw και στα 9 shots (≤ 0,03 kV / 0,1 A). Πλάτος, τ_B, T1 = τελευταίο run, εκτός 15.5/00003 (run 47, οι τιμές του λάθους).
+    Γεγονότα: με τις παραμέτρους του κάθε παλιού run (`explain_event_diffs.py`), runs 42–46: t, U, I_εκκ **ίδια (διαφορά 0)**, διαφέρουν μόνο Q_εκκ (≤ 0,35 µC) και E_εκκ,
+    όπως περιμέναμε (ολοκλήρωση από t_sync = 0 από τις 2026-11-30, μετά από αυτά τα runs). **Ανεξήγητο:** το run 47 (κώδικας `37cfe61-dirty`, χωρίς αλλαγή στους υπολογισμούς ως το HEAD)
+    δίνει με τις δικές του τιμές U +2 V, I_εκκ 0,06 A, Q_εκκ 0,58 µC, E_εκκ 78 mJ διαφορά· πιθανώς οι αλλαγές χωρίς commit εκείνης της ώρας. Δεν επηρεάζει τη νέα βάση.
+  - Μετά το `git apply`, από τον φάκελο `ArcCharCalc` (η παλιά πάει στο `_to_delete/`, δεν σβήνεται):
+    `New-Item -ItemType Directory -Force ..\_to_delete` · `Move-Item ..\results\arccharcalc.sqlite ..\_to_delete\2026-12-03_arccharcalc_runs.sqlite` ·
+    `Move-Item ..\results\arccharcalc_adr002.sqlite ..\results\arccharcalc.sqlite`.
+  - Βήμα 6: PLAN, LOG, DECISIONS, ADR-002. README §3.1 (7), §4 ήδη στο βήμα 2. Scripts στο `$CLAUDE_JOB_DIR/tmp` (η συνεδρία δεν γράφει στο `scratch/` του main).
 
 ## Παράρτημα: αρχικό πλάνο (αυτούσιο από το παλιό PLAN, 2026-12-01)
 
