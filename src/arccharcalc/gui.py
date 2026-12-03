@@ -79,6 +79,15 @@ class _Cursor:
     marks: list = dataclasses.field(default_factory=list)  # the fixed vertical lines, one per axis
 
 
+@dataclass
+class _YScale:
+    """The y-scale bar of one plot panel: bar position (log10 of the factor), its label, and the factor now applied."""
+
+    exp: tk.DoubleVar  # -1 … 1, factor = 10**exp (×0.1 … ×10, ×1 in the middle)
+    label: ttk.Label
+    factor: float = 1.0  # the factor the axes are zoomed by now
+
+
 def _key(level: str, number: int) -> str:
     """Shot name as shown in the GUI, e.g. "15.5/00003"."""
     return f"{level}/{number:05d}"
@@ -202,21 +211,43 @@ class App:
         value.pack(side="left", padx=8)
         return value
 
-    def _plot_panel(self, parent: ttk.Frame) -> tuple[FigureCanvasTkAgg, NavigationToolbar2Tk, _Cursor]:
-        """A matplotlib figure inside the tab, with the cursor switch and the zoom/pan toolbar under it."""
+    def _plot_panel(self, parent: ttk.Frame) -> tuple[FigureCanvasTkAgg, NavigationToolbar2Tk, _Cursor, _YScale]:
+        """A matplotlib figure inside the tab, with the cursor switch, the y-scale bar and the zoom/pan toolbar under it."""
         canvas = FigureCanvasTkAgg(Figure(figsize=(10, 6)), master=parent)
         row = ttk.Frame(parent)
         row.pack(side="bottom", fill="x")
         cursor = _Cursor(tk.BooleanVar(value=False), ttk.Label(row, text=""))
         ttk.Checkbutton(row, text="Cursor (click: fix / release)", variable=cursor.on,
                         command=lambda: self._attach_cursor(canvas, cursor)).pack(side="left")
+        # The y-scale bar on the right, packed before the cursor label so a long label cannot push it out.
+        ys = _YScale(tk.DoubleVar(value=0.0), ttk.Label(row, text="×1.00", width=6))
+        ttk.Button(row, text="1×", width=3, command=lambda: self._set_y_scale(canvas, ys, 0.0)).pack(side="right")
+        ys.label.pack(side="right")
+        ttk.Scale(row, from_=-1.0, to=1.0, variable=ys.exp, length=160,
+                  command=lambda v: self._set_y_scale(canvas, ys, float(v))).pack(side="right")  # v arrives as text
+        ttk.Label(row, text="Y scale").pack(side="right", padx=(16, 2))
         cursor.label.pack(side="left", padx=8)
         toolbar = NavigationToolbar2Tk(canvas, parent, pack_toolbar=False)
         toolbar.pack(side="bottom", fill="x")
         canvas.get_tk_widget().pack(fill="both", expand=True)
         canvas.mpl_connect("motion_notify_event", lambda e: self._cursor_values(e, cursor))
         canvas.mpl_connect("button_press_event", lambda e: self._cursor_click(e, canvas, toolbar, cursor))
-        return canvas, toolbar, cursor
+        return canvas, toolbar, cursor, ys
+
+    def _set_y_scale(self, canvas: FigureCanvasTkAgg, ys: _YScale, exp: float) -> None:
+        """Zoom every y axis of the figure to the bar's factor 10**exp, about y = 0 (about the middle if 0 is out of view).
+        Only the ratio to the factor already applied is used (×2 → ×4 zooms ×2 more), so the bar works on top of
+        the toolbar zoom and of a view kept from another shot."""
+        ys.exp.set(exp)
+        factor = 10 ** exp
+        ratio = factor / ys.factor
+        for ax in canvas.figure.axes:
+            lo, hi = ax.get_ylim()
+            c = 0.0 if min(lo, hi) <= 0 <= max(lo, hi) else (lo + hi) / 2
+            ax.set_ylim(c + (lo - c) / ratio, c + (hi - c) / ratio)
+        ys.factor = factor
+        ys.label.config(text=f"×{factor:.2f}")
+        canvas.draw_idle()
 
     def _cursor_click(self, event: MouseEvent, canvas: FigureCanvasTkAgg, toolbar: NavigationToolbar2Tk,
                       cursor: _Cursor) -> None:
@@ -287,7 +318,7 @@ class App:
                                           self._set_tau_a, "μs")
         self.cg_label = self._adjuster(tab, "C_g", CG_STEPS_NF, self._step_cg, self._reset_cg,
                                        lambda v: self._set_cg(v / 1000), "pF")  # typed in pF, kept in nF
-        self.canvas_a, self.toolbar_a, self.cursor_a = self._plot_panel(tab)
+        self.canvas_a, self.toolbar_a, self.cursor_a, self.yscale_a = self._plot_panel(tab)
 
     def _build_b_tab(self, tabs: ttk.Notebook) -> None:
         """Tab Phase B: tau_B and amplitude of each breakdown shot."""
@@ -298,7 +329,8 @@ class App:
         ttk.Label(row, text="Shot").pack(side="left")
         self.shot_box = ttk.Combobox(row, state="readonly", width=14)
         self.shot_box.pack(side="left", padx=4)
-        self.shot_box.bind("<<ComboboxSelected>>", lambda e: self._draw_b(keep_view=False))
+        # keep_view=True: another shot on the same plot keeps the zoom, the y scale and the fixed cursor
+        self.shot_box.bind("<<ComboboxSelected>>", lambda e: self._draw_b(keep_view=True))
         ttk.Label(row, text="Plot").pack(side="left", padx=(16, 0))
         self.plot_b = ttk.Combobox(row, state="readonly", values=PLOTS_B, width=25)
         self.plot_b.current(0)
@@ -308,7 +340,7 @@ class App:
                                           self._set_tau_b, "μs")
         self.amp_label = self._adjuster(tab, "Amplitude", AMPLITUDE_STEPS_KV, self._step_amplitude,
                                         self._reset_amplitude, self._set_amplitude, "kV")
-        self.canvas_b, self.toolbar_b, self.cursor_b = self._plot_panel(tab)
+        self.canvas_b, self.toolbar_b, self.cursor_b, self.yscale_b = self._plot_panel(tab)
 
     def _build_events_tab(self, tabs: ttk.Notebook) -> None:
         """Tab Events: t, U, I_exc and Q_exc at li, fj, Ip1 and Ip2; one row per quantity, one column per shot,
@@ -524,9 +556,10 @@ class App:
 
     # ----- drawing -----
 
-    def _redraw(self, canvas: FigureCanvasTkAgg, toolbar: NavigationToolbar2Tk, cursor: _Cursor,
+    def _redraw(self, canvas: FigureCanvasTkAgg, toolbar: NavigationToolbar2Tk, cursor: _Cursor, ys: _YScale,
                 draw: Callable[[Figure], None], keep_view: bool) -> None:
-        """Draw again into the same figure; keep_view keeps the zoom of every axis (same plot, new value)."""
+        """Draw again into the same figure; keep_view keeps the zoom of every axis, the y scale and the fixed cursor
+        (same plot, new value or another shot)."""
         fig = canvas.figure
         view = [(ax.get_xlim(), ax.get_ylim()) for ax in fig.axes]
         draw(fig)
@@ -535,9 +568,13 @@ class App:
         if keep_view and len(view) == len(fig.axes):
             for ax, (x, y) in zip(fig.axes, view):
                 ax.set_xlim(x)
-                ax.set_ylim(y)
+                ax.set_ylim(y)  # the kept view already holds the y scale
+        else:  # a fresh view: the bar back to ×1 (nothing to apply, the new axes are not scaled)
+            ys.exp.set(0.0)
+            ys.factor = 1.0
+            ys.label.config(text="×1.00")
         if not keep_view:
-            cursor.fixed = None  # another plot or shot: the fixed x may mean nothing there
+            cursor.fixed = None  # another plot: the fixed x may mean nothing there
         self._attach_cursor(canvas, cursor)  # the cursor on the new axes; also draws the canvas
 
     def _draw_a(self, keep_view: bool) -> None:
@@ -558,7 +595,7 @@ class App:
                               f"Withstand shot {name}, Up (kV): {w.up:.3f}, tau_A (us): {w.tau:+.4f}",
                               label_1="Withstand", label_2="Double exponential", fig=fig)
 
-        self._redraw(self.canvas_a, self.toolbar_a, self.cursor_a, draw, keep_view)
+        self._redraw(self.canvas_a, self.toolbar_a, self.cursor_a, self.yscale_a, draw, keep_view)
 
     def _draw_b(self, keep_view: bool) -> None:
         """Phase B tab: values of tau_B, amplitude and the chosen plot of the chosen shot."""
@@ -591,7 +628,7 @@ class App:
             else:
                 plot_current_voltage(t_sync, wf["i_c4"], wf["u"], name, i_label="Current C4", u_label="Voltage", fig=fig)
 
-        self._redraw(self.canvas_b, self.toolbar_b, self.cursor_b, draw, keep_view)
+        self._redraw(self.canvas_b, self.toolbar_b, self.cursor_b, self.yscale_b, draw, keep_view)
 
     # ----- the arrow buttons: compute first, then store, so a failed step changes nothing -----
 
