@@ -37,7 +37,7 @@ from arccharcalc.pipeline import (
     process_breakdown,
     process_withstand,
 )
-from arccharcalc.plotting import plot_charges, plot_current_voltage, plot_events, plot_qv, plot_waveform
+from arccharcalc.plotting import plot_charges, plot_events, plot_qv, plot_two_axes, plot_waveform
 
 # Steps of the arrow buttons, (small, large): tau in μs (0.001 μs = 1 ns = one sample), C_g in nF, amplitude in kV.
 TAU_STEPS_US = (0.001, 0.01)
@@ -45,7 +45,8 @@ CG_STEPS_NF = (0.0001, 0.001)  # 0.1 pF, 1 pF
 AMPLITUDE_STEPS_KV = (0.1, 1.0)
 
 PLOTS_A = ("Withstand vs double exponential", "Q-V (C_g)")
-PLOTS_B = ("Voltage vs reference", "Events", "I_exc vs I_c", "Q vs Q_g", "Currents C4/C2", "Current and voltage")
+PLOTS_B = ("Voltage vs reference", "Events", "I_exc vs I_c", "Q vs Q_g", "Currents C4/C2", "Current and voltage",
+           "I_exc and Q_exc", "Current and charge (C4)")
 
 # Tab Events: the rows, 4 per event as (key in Breakdown.events, label, format).
 EVENTS = ("li", "fj", "Ip1", "Ip2")
@@ -625,8 +626,14 @@ class App:
             elif kind == "Currents C4/C2":
                 plot_waveform(t_sync, wf["i_c4"], t_sync, wf["i_c2"], f"Currents, {name}",
                               label_1="C4 (coarse)", label_2="C2 (fine)", ylabel="Current (A)", fig=fig)
+            elif kind == "I_exc and Q_exc":
+                plot_two_axes(t_sync, wf["i_exc"], wf["q_exc"], f"Discharge current and charge, {name}",
+                              label_left="I_exc (A)", label_right="Q_exc (μC)", fig=fig)
+            elif kind == "Current and charge (C4)":
+                plot_two_axes(t_sync, wf["i_c4"], wf["q_c4"], f"Total current and charge, {name}",
+                              label_left="I C4 (A)", label_right="Q C4 (μC)", fig=fig)
             else:
-                plot_current_voltage(t_sync, wf["i_c4"], wf["u"], name, i_label="Current C4", u_label="Voltage", fig=fig)
+                plot_two_axes(t_sync, wf["i_c4"], wf["u"], name, label_left="Current C4 (A)", label_right="Voltage (kV)", fig=fig)
 
         self._redraw(self.canvas_b, self.toolbar_b, self.cursor_b, self.yscale_b, draw, keep_view)
 

@@ -119,40 +119,41 @@ def plot_events(
     return fig, (ax_u, ax_q)
 
 
-def plot_current_voltage(
+def plot_two_axes(
     t: np.ndarray,
-    i: np.ndarray,
-    u: np.ndarray,
+    y_left: np.ndarray,
+    y_right: np.ndarray,
     title: str,
-    i_label: str = "Current",
-    u_label: str = "Voltage",
+    label_left: str,
+    label_right: str,
     fig: Figure | None = None,
 ) -> tuple[Figure, Axes, Axes]:
-    """Plot current (left axis, A) and voltage (right axis, kV) on one time axis (µs).
+    """Plot two waveforms on one time axis t (µs), each on its own y axis: y_left on the left, y_right on the right.
 
-    Both waveforms share t (e.g. t_sync); each y axis has its own scale.
-    Returns (fig, ax_i, ax_u). Not shown here, and `fig` as in plot_waveform.
+    For quantities in different units (e.g. current and voltage, current and charge). The labels name the
+    quantity and its unit, e.g. "I_exc (A)"; they are used for the y axes and the legend.
+    Zero is at the same height on both axes. Returns (fig, ax_left, ax_right). Not shown here, and `fig` as in plot_waveform.
     """
     fig = _figure(fig, (10, 5))
-    ax_i = fig.subplots()
-    ax_u = ax_i.twinx()  # second y axis on the right, same x axis
-    line_i = ax_i.plot(t, i, color="C0", label=i_label)
-    line_u = ax_u.plot(t, u, color="C3", label=u_label)
-    ax_i.set_xlabel("Time (μs)")
-    ax_i.set_ylabel(f"{i_label} (A)", color="C0")
-    ax_u.set_ylabel(f"{u_label} (kV)", color="C3")
+    ax_left = fig.subplots()
+    ax_right = ax_left.twinx()  # second y axis on the right, same x axis
+    line_left = ax_left.plot(t, y_left, color="C0", label=label_left)
+    line_right = ax_right.plot(t, y_right, color="C3", label=label_right)
+    ax_left.set_xlabel("Time (μs)")
+    ax_left.set_ylabel(label_left, color="C0")
+    ax_right.set_ylabel(label_right, color="C3")
     # Put zero at the same height on both axes: give both the same ratio |bottom| / top.
     # Assumes both waves are mainly positive (polarity already applied), so top > 0.
-    ratio = max(-ax.get_ylim()[0] / ax.get_ylim()[1] for ax in (ax_i, ax_u))
-    for ax in (ax_i, ax_u):
+    ratio = max(-ax.get_ylim()[0] / ax.get_ylim()[1] for ax in (ax_left, ax_right))
+    for ax in (ax_left, ax_right):
         ax.set_ylim(-ratio * ax.get_ylim()[1], ax.get_ylim()[1])
-    ax_i.tick_params(axis="y", colors="C0")
-    ax_u.tick_params(axis="y", colors="C3")
-    ax_i.set_title(title)
-    ax_i.grid(True)
-    lines = line_i + line_u  # one legend for the lines of both axes
-    ax_i.legend(lines, [line.get_label() for line in lines])
-    return fig, ax_i, ax_u
+    ax_left.tick_params(axis="y", colors="C0")
+    ax_right.tick_params(axis="y", colors="C3")
+    ax_left.set_title(title)
+    ax_left.grid(True)
+    lines = line_left + line_right  # one legend for the lines of both axes
+    ax_left.legend(lines, [line.get_label() for line in lines])
+    return fig, ax_left, ax_right
 
 
 def plot_qv(

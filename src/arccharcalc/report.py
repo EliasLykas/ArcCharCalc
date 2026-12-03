@@ -8,7 +8,7 @@ import numpy as np
 from arccharcalc.features import front_time
 from arccharcalc.generator import double_exp_pu
 from arccharcalc.pipeline import Breakdown, Withstand
-from arccharcalc.plotting import plot_charges, plot_current_voltage, plot_events, plot_qv, plot_waveform
+from arccharcalc.plotting import plot_charges, plot_events, plot_qv, plot_two_axes, plot_waveform
 
 # Columns of the exported CSV, in this order, with their units. Given explicitly, because the order of
 # the waveforms read from the database is not guaranteed.
@@ -70,8 +70,8 @@ def plot_run(w: Withstand, breakdowns: list[Breakdown]) -> None:
                       f"in reference to a Withstand shot {w.level}kV/{w.shot}", label_1="Breakdown", label_2="Withstand")
         plot_waveform(t_sync, wf["i_c4"], t_sync, wf["i_c2"], f"Currents, {name}, on t_sync",
                       label_1="C4 (coarse)", label_2="C2 (fine)", ylabel="Current (A)")
-        plot_current_voltage(t_sync, wf["i_c4"], wf["u"], f"Breakdown shot {b.level}kV/{b.shot}, on t_sync",
-                             i_label="Current C4", u_label="Voltage") """
+        plot_two_axes(t_sync, wf["i_c4"], wf["u"], f"Breakdown shot {b.level}kV/{b.shot}, on t_sync",
+                      label_left="Current C4 (A)", label_right="Voltage (kV)") """
         times = {ev_name: ev["t"] for ev_name, ev in b.events.items()}
         plot_events(t_sync, wf["u"], wf["i_exc"], wf["q_exc"], wf["e_exc"], times, f"Events, {name}, on t_sync",
                     window=(min(times.values()) - 0.5, max(times.values()) + 1.0))
