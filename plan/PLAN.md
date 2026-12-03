@@ -21,6 +21,7 @@
 - 2026-12-01: διορθώσεις από code review (#2–5, #7, #8, #10: guards, GUI, `cg_fit_window`, Q-V)· αριθμοί ίδιοι με πριν σε όλα τα shots (patch `review-fixes`, ΜΗ committed). Ανοιχτά από το review: #1 (offset Q_εκκ/C_g στο t_sync = 0, → «Περιμένουν απόφαση» 4), #6, #9. Λεπτομέρειες: LOG 2026-12-01.
 - 2026-12-03: GUI, μπάρα «Y scale» (×0,1…×10, γύρω από y = 0, δοκιμαστικά) και η αλλαγή shot κρατά zoom/κλίμακα/κέρσορα (patch `gui-y-scale`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
 - 2026-12-03: GUI Phase B: δύο νέα διαγράμματα (I_εκκ + Q_εκκ, I_C4 + Q_C4)· `plot_current_voltage` → γενική `plot_two_axes` (patch `plot-two-axes`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
+- 2026-12-03: GUI, κουμπί «Full view» μόνο στο «Q vs Q_g» (όλη η καταγραφή· Home = αρχικό ζουμ 0–6 µs) (2ο patch `gui-y-scale`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
 - **Επόμενο:** arc_i (πρώτα γράφημα της U μετά την κατάρρευση, μετά κανόνας) ή μία από τις αποφάσεις παρακάτω.
 - Τεστ (`pytest`, ερώτηση πριν το `uv add`): στο τέλος του project. Περιπτώσεις στο LOG (2026-11-20, «Πού είμαστε», σημείο 2).
 - Προσωρινό: xlsx export (`xlsx_export.py`, `openpyxl` dev). Σβήνεται με διαγραφή του αρχείου, του κλάδου `xlsx` στο `export` του `__init__.py` και `uv remove --dev openpyxl`.

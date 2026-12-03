@@ -235,6 +235,12 @@ class App:
         canvas.mpl_connect("button_press_event", lambda e: self._cursor_click(e, canvas, toolbar, cursor))
         return canvas, toolbar, cursor, ys
 
+    def _reset_y_scale(self, ys: _YScale) -> None:
+        """Put the bar back to ×1 without touching the axes (for a view that is not scaled)."""
+        ys.exp.set(0.0)
+        ys.factor = 1.0
+        ys.label.config(text="×1.00")
+
     def _set_y_scale(self, canvas: FigureCanvasTkAgg, ys: _YScale, exp: float) -> None:
         """Zoom every y axis of the figure to the bar's factor 10**exp, about y = 0 (about the middle if 0 is out of view).
         Only the ratio to the factor already applied is used (×2 → ×4 zooms ×2 more), so the bar works on top of
@@ -337,6 +343,9 @@ class App:
         self.plot_b.current(0)
         self.plot_b.pack(side="left", padx=4)
         self.plot_b.bind("<<ComboboxSelected>>", lambda e: self._draw_b(keep_view=False))
+        # Only the charge plot starts zoomed in (0-6 μs, see plot_charges); Home of the toolbar returns to that zoom.
+        self.full_view_b = ttk.Button(row, text="Full view", command=self._full_view_b, state="disabled")
+        self.full_view_b.pack(side="left", padx=4)
         self.tau_b_label = self._adjuster(tab, "tau_B", TAU_STEPS_US, self._step_tau_b, self._reset_tau_b,
                                           self._set_tau_b, "μs")
         self.amp_label = self._adjuster(tab, "Amplitude", AMPLITUDE_STEPS_KV, self._step_amplitude,
@@ -571,9 +580,7 @@ class App:
                 ax.set_xlim(x)
                 ax.set_ylim(y)  # the kept view already holds the y scale
         else:  # a fresh view: the bar back to ×1 (nothing to apply, the new axes are not scaled)
-            ys.exp.set(0.0)
-            ys.factor = 1.0
-            ys.label.config(text="×1.00")
+            self._reset_y_scale(ys)
         if not keep_view:
             cursor.fixed = None  # another plot: the fixed x may mean nothing there
         self._attach_cursor(canvas, cursor)  # the cursor on the new axes; also draws the canvas
@@ -598,12 +605,21 @@ class App:
 
         self._redraw(self.canvas_a, self.toolbar_a, self.cursor_a, self.yscale_a, draw, keep_view)
 
+    def _full_view_b(self) -> None:
+        """Phase B plot: show all the data of every curve (the whole recording); the y-scale bar back to ×1."""
+        for ax in self.canvas_b.figure.axes:
+            ax.relim()  # measure the data limits again...
+            ax.autoscale()  # ...and fit the view to them (x and y)
+        self._reset_y_scale(self.yscale_b)
+        self.canvas_b.draw_idle()
+
     def _draw_b(self, keep_view: bool) -> None:
         """Phase B tab: values of tau_B, amplitude and the chosen plot of the chosen shot."""
         if self.w is None or not self.shot_box.get():
             return
         s = self.shots[self.shot_box.get()]
         b, w = self._result(s), self.w
+        self.full_view_b.config(state="normal" if self.plot_b.get() == "Q vs Q_g" else "disabled")
         self.tau_b_label.config(text=f"{s.tau:+.4f} μs (auto {s.tau_auto:+.4f}){_manual(s.tau, s.tau_auto)}")
         self.amp_label.config(text=f"{s.amplitude:.2f} kV (auto {s.amplitude_auto:.2f}){_manual(s.amplitude, s.amplitude_auto)}")
 
