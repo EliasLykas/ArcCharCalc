@@ -6,14 +6,14 @@ from dataclasses import dataclass
 import numpy as np
 
 from arccharcalc.features import (
-    LI_C2_CEILING,
-    LI_SEARCH_FROM_US,
+    # LI_C2_CEILING,  # li deferred (draft 1), see process_breakdown
+    # LI_SEARCH_FROM_US,
     cg_fit_window,
     cg_qv,
     current_peaks,
     front_time,
     t_final_jump,
-    t_steady_rise,
+    # t_steady_rise,
 )
 from arccharcalc.generator import double_exp_pu
 from arccharcalc.processing import (
@@ -185,16 +185,18 @@ def process_breakdown(
     if len(k_pk) > 1:
         times["Ip2"] = float(t_sync[k_pk[1]])
 
-    # li (leader inception) on C2, lower noise than C4, same I_c; search up to fj or C2 near its ceiling, whichever is first.
-    # The ceiling is looked for only from the search start, so a C2 near its ceiling on the front cannot end the search early.
-    i_c2 = currents["C2"]
-    lo = int(np.searchsorted(t_sync, LI_SEARCH_FROM_US))
-    at_ceiling = i_c2[lo:] >= LI_C2_CEILING * i_c2.max()
-    k_ceiling = lo + int(np.argmax(at_ceiling)) if at_ceiling.any() else len(i_c2)
-    k_end = min(int(np.searchsorted(t_sync, times["fj"])), k_ceiling)
-    t_li = t_steady_rise(t_sync, i_c2 - i_c, k_end)
-    if t_li is not None:  # None if the rise already runs at t_sync = 0
-        times["li"] = t_li
+    # Deferred (draft 1, 2026-12-04): li returns with arc_i and the modelling stage. To restore it, uncomment this block,
+    # the three imports at the top and "li" in gui.py (EVENTS, table columns) and xlsx_export.py (EVENT_NAMES).
+    # # li (leader inception) on C2, lower noise than C4, same I_c; search up to fj or C2 near its ceiling, whichever is first.
+    # # The ceiling is looked for only from the search start, so a C2 near its ceiling on the front cannot end the search early.
+    # i_c2 = currents["C2"]
+    # lo = int(np.searchsorted(t_sync, LI_SEARCH_FROM_US))
+    # at_ceiling = i_c2[lo:] >= LI_C2_CEILING * i_c2.max()
+    # k_ceiling = lo + int(np.argmax(at_ceiling)) if at_ceiling.any() else len(i_c2)
+    # k_end = min(int(np.searchsorted(t_sync, times["fj"])), k_ceiling)
+    # t_li = t_steady_rise(t_sync, i_c2 - i_c, k_end)
+    # if t_li is not None:  # None if the rise already runs at t_sync = 0
+    #     times["li"] = t_li
     events = {}
     for name, te in times.items():
         at = lambda x: float(np.interp(te, t_sync, x))  # value of a waveform at the event time

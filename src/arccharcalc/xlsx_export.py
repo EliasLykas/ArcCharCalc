@@ -12,7 +12,7 @@ from arccharcalc.generator import double_exp_pu
 from arccharcalc.pipeline import Breakdown, Withstand
 from arccharcalc.report import CSV_COLUMNS
 
-EVENT_NAMES = ("li", "fj", "Ip1", "Ip2")
+EVENT_NAMES = ("fj", "Ip1", "Ip2")  # "li" deferred (draft 1), see pipeline.process_breakdown
 EVENT_VALUES = {"t": "us", "u": "kV", "i_exc": "A", "q_exc": "uC", "e_exc": "mJ"}
 CHART_ROWS = 22  # rows between the top-left corners of two charts on a sheet
 

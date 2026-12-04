@@ -49,7 +49,7 @@ PLOTS_B = ("Voltage vs reference", "Events", "I_exc vs I_c", "Q vs Q_g", "Curren
            "I_exc and Q_exc", "Current and charge (C4)")
 
 # Tab Events: the rows, 4 per event as (key in Breakdown.events, label, format).
-EVENTS = ("li", "fj", "Ip1", "Ip2")
+EVENTS = ("fj", "Ip1", "Ip2")  # "li" deferred (draft 1), see pipeline.process_breakdown
 EVENT_QUANTITIES = (("t", "t (μs)", "{:.4f}"), ("u", "U (kV)", "{:.2f}"), ("i_exc", "I_exc (A)", "{:.2f}"),
                     ("q_exc", "Q_exc (μC)", "{:.3f}"))
 
@@ -110,7 +110,7 @@ def _manual(value: float, auto: float) -> str:
 
 
 class App:
-    """The main window: tabs Data (select, run, results, save, import), Phase A (withstand), Phase B (breakdowns) and Events (values at li, fj, Ip1, Ip2).
+    """The main window: tabs Data (select, run, results, save, import), Phase A (withstand), Phase B (breakdowns) and Events (values at fj, Ip1, Ip2).
 
     A class, because the window must remember its state (database, results, current values) between clicks.
     """
@@ -186,8 +186,8 @@ class App:
 
         self.w_label = ttk.Label(tab, text="")
         self.w_label.pack(anchor="w")
-        columns = ("shot", "up", "amplitude", "tau_b", "t1", "fj", "Ip1", "Ip2", "li")
-        headings = ("Shot", "Up (kV)", "Amplitude (kV)", "tau_B (μs)", "T1 (μs)", "fj (μs)", "Ip1 (μs)", "Ip2 (μs)", "li (μs)")
+        columns = ("shot", "up", "amplitude", "tau_b", "t1", "fj", "Ip1", "Ip2")  # "li" deferred (draft 1)
+        headings = ("Shot", "Up (kV)", "Amplitude (kV)", "tau_B (μs)", "T1 (μs)", "fj (μs)", "Ip1 (μs)", "Ip2 (μs)")
         self.table = ttk.Treeview(tab, columns=columns, show="headings", height=10)
         for c, h in zip(columns, headings):
             self.table.heading(c, text=h)
@@ -364,7 +364,7 @@ class App:
         self.canvas_b, self.toolbar_b, self.cursor_b, self.yscale_b = self._plot_panel(tab)
 
     def _build_events_tab(self, tabs: ttk.Notebook) -> None:
-        """Tab Events: t, U, I_exc and Q_exc at li, fj, Ip1 and Ip2; one row per quantity, one column per shot,
+        """Tab Events: t, U, I_exc and Q_exc at fj, Ip1 and Ip2; one row per quantity, one column per shot,
         as in the reference Excel. The shot columns are made in _refresh_events (they change with every Run)."""
         tab = ttk.Frame(tabs, padding=8)
         tabs.add(tab, text="Events")
@@ -565,7 +565,7 @@ class App:
             self.table.insert("", "end", values=(
                 key, f"{b.up:.3f}", f"{b.amplitude:.3f}{_manual(s.amplitude, s.amplitude_auto)}",
                 f"{b.tau:+.4f}{_manual(s.tau, s.tau_auto)}", "-" if b.t1 is None else f"{b.t1:.3f}",
-                ev("fj"), ev("Ip1"), ev("Ip2"), ev("li"),
+                ev("fj"), ev("Ip1"), ev("Ip2"),
             ))
         self._busy(False)
 

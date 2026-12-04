@@ -14,7 +14,8 @@ What it computes, per breakdown shot:
 - capacitive current I_c = C_g·dU_ref/dt and charge Q_g = C_g·U_ref;
 - discharge current I_exc = I − I_c, charge Q_exc = Q − Q_g, energy E_exc = ∫U·I_exc dt;
 - events and the values of t, U, I_exc, Q_exc at each of them:
-  `li` (leader inception), `fj` (final jump), `Ip1`, `Ip2` (current peaks).
+  `fj` (final jump), `Ip1`, `Ip2` (current peaks). Leader inception (`li`) is left out of this first
+  draft and comes back later with the other events and the modelling (its code is kept, commented out).
 
 Units everywhere: µs, kV, A, µC, nF (pF in the GUI for C_g), mJ.
 
@@ -199,7 +200,7 @@ The scale factors are fixed in the code (`processing.py`), not read from the fil
 | --- | --- | --- |
 | `C3` | Voltage, from the voltage divider | U (kV) = V · 1559.93 / 1000 |
 | `C4` | Current, coarse range (used for charge, C_g and all events) | I (A) = V · 100 |
-| `C2` | Current, fine range (may clip; used only for `li` and the plots) | I (A) = V · 100 |
+| `C2` | Current, fine range (may clip; used only for the plots) | I (A) = V · 100 |
 
 If a new set-up uses other channels or other ratios, the constants in `processing.py` must be
 changed first (`DIVIDER_RATIO`, `CURRENT_SCALE`).
@@ -282,7 +283,7 @@ database); it closes by itself at the end. The main window opens at the centre o
 6. **Run.** Processes the withstand (Phase A) and each chosen shot (Phase B and events) with the
    automatic values. A shot that fails (e.g. no current peak) is skipped and listed in a warning;
    the others are kept. The table shows per shot: Up, amplitude, τ_B, T1 and the times of
-   fj, Ip1, Ip2, li. The line above it shows the withstand: Up, T1, τ_A, C_g.
+   fj, Ip1, Ip2. The line above it shows the withstand: Up, T1, τ_A, C_g.
 7. **Save.** Stores the withstand and all shots, with their current values (manual corrections
    included) and the automatic ones. The database keeps one analysis per shot: saving a shot again
    replaces what was saved before (no history; the code version is stored with it). Nothing is
@@ -321,7 +322,7 @@ Plots:
 | Plot | Shows |
 | --- | --- |
 | `Voltage vs reference` | Breakdown voltage and the scaled withstand: check the fronts overlap. |
-| `Events` | U, I_exc, Q_exc, E_exc with the times of li, fj, Ip1, Ip2. |
+| `Events` | U, I_exc, Q_exc, E_exc with the times of fj, Ip1, Ip2. |
 | `I_exc vs I_c` | Discharge current and the capacitive current subtracted from it. |
 | `Q vs Q_g` | Measured charge (C4), capacitive charge, discharge charge. |
 | `Currents C4/C2` | The two current channels on the same axis. |
@@ -336,7 +337,7 @@ Every change recomputes only this shot.
 
 ### 3.4 Tab "Events"
 
-One row per quantity (t, U, I_exc, Q_exc) for each event (li, fj, Ip1, Ip2), one column per shot,
+One row per quantity (t, U, I_exc, Q_exc) for each event (fj, Ip1, Ip2), one column per shot,
 as in the reference Excel. It always shows the current values, manual corrections included.
 
 ### 3.5 Plot tools (Phase A, Phase B)

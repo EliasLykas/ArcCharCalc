@@ -25,6 +25,7 @@
 - 2026-12-03: ADR-002 (βάση χωρίς runs/κυματομορφές, μία ανάλυση ανά shot, επιλογή B χωρίς ιστορικό)· **όλα τα βήματα έγιναν** (`db.py`, CLI, export, GUI Run/Save, μετάβαση σε `../results/arccharcalc_adr002.sqlite`: 25,7 MB αντί 328· patch `db-current-analysis`, ΜΗ committed). Η παλιά βάση απορρίπτεται από το νέο κώδικα: μετά το patch αλλάζουν θέση τα δύο αρχεία (εντολές στο LOG). Λεπτομέρειες: LOG 2026-12-03.
 - 2026-12-03: GUI, παράθυρο προόδου στο Run (μπάρα + τρέχον βήμα: αντοχή, κάθε shot, σχεδίαση· patch `db-current-analysis` 2ο, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
 - 2026-12-03: GUI, παράθυρο προόδου και στο Save· κύριο παράθυρο στο κέντρο της οθόνης, παράθυρο προόδου στο κέντρο του κύριου (patch `db-current-analysis` 3ο, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-03.
+- 2026-12-04: πρώτο draft της εφαρμογής: το **li βγαίνει σε σχόλιο** (`pipeline.py`) και από GUI, xlsx, README· επανέρχεται μαζί με arc_i/μοντελοποίηση. fj, Ip1, Ip2 ίδια και στα 9 shots (patch `defer-li`, ΜΗ committed). Λεπτομέρειες: LOG 2026-12-04.
 - **Επόμενο:** arc_i (πρώτα γράφημα της U μετά την κατάρρευση, μετά κανόνας) ή μία από τις αποφάσεις παρακάτω.
 - Τεστ (`pytest`, ερώτηση πριν το `uv add`): στο τέλος του project. Περιπτώσεις στο LOG (2026-11-20, «Πού είμαστε», σημείο 2).
 - Προσωρινό: xlsx export (`xlsx_export.py`, `openpyxl` dev). Σβήνεται με διαγραφή του αρχείου, του κλάδου `xlsx` στο `export` του `__init__.py` και `uv remove --dev openpyxl`.
@@ -52,7 +53,7 @@
 - **Γεγονότα** (`features.py`), τιμές t, U, I_εκκ, Q_εκκ, E_εκκ με παρεμβολή, I_εκκ πάντα από το **C4**:
   - **Ip1, Ip2:** κορυφές του I_εκκ (`current_peaks`, `find_peaks`) με ύψος ≥ `PEAK_HEIGHT` 0,8·max και prominence ≥ `PEAK_PROMINENCE_A` 5 A, χρονική σειρά· Ip2 μόνο αν υπάρχει.
   - **fj** (τελικό άλμα): argmax dI_εκκ/dt (SG `FJ_WINDOW_US` 20 ns, τάξη 3) από `FJ_SEARCH_FROM_US` 0,3 µs ως το Ip1.
-  - **li** (έναυση λήντερ, πρώην zc): αρχή του τελευταίου τμήματος dI/dt > 0 (SG `LI_WINDOW_US` 1 µs) του I_C2 − I_c, από `LI_SEARCH_FROM_US` 0 ως
+  - **li** (έναυση λήντερ, πρώην zc) ⏸ **σε σχόλιο από 2026-12-04** (εκτός πρώτου draft· ορισμός και `t_steady_rise` μένουν στο `features.py`): αρχή του τελευταίου τμήματος dI/dt > 0 (SG `LI_WINDOW_US` 1 µs) του I_C2 − I_c, από `LI_SEARCH_FROM_US` 0 ως
     min(fj, πρώτο C2 ≥ `LI_C2_CEILING` 95 % max μετά το `LI_SEARCH_FROM_US`)· `None` αν η άνοδος τρέχει ήδη στην αρχή ή αν dI/dt ≤ 0 στο τέλος.
   - **arc_i:** δεν υπάρχει ακόμα (ορισμός: η U αρχίζει να πέφτει εκθετικά, Αγγελή–Κναή 2022 §3.1.4).
 - **Βάση** (`db.py`, ADR-002): `campaign`, `shot` (raw), `withstand_analysis`, `breakdown_analysis` (μία γραμμή ανά shot: τελική + αυτόματη τιμή τ_A, C_g, πλάτους, τ_B, Up, T1, git commit), `event`·
