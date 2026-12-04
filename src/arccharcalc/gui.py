@@ -8,6 +8,7 @@ import sqlite3
 import tkinter as tk
 import traceback
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
@@ -117,7 +118,10 @@ class App:
 
     def __init__(self, root: tk.Tk, db: Path | None = None) -> None:
         self.root = root
-        root.title("ArcCharCalc")
+        root.title(f"Arc Characteristics Calculator {version('arccharcalc')}")
+        icon = Path(__file__).with_name("arccharcalc.ico")  # only in the app built by packaging/build.ps1
+        if icon.is_file():
+            root.iconbitmap(icon)
         root.report_callback_exception = self._show_error  # every error of a click goes to a message box
         self.con: sqlite3.Connection | None = None
         # Results of the last Run (None before the first Run).

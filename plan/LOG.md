@@ -484,6 +484,56 @@
   `event` στη βάση μόνο fj/Ip1/Ip2, `print_run` και xlsx summary χωρίς li. 15.5/00001: fj 7,3046, Ip1 7,3336, Ip2 7,3946 µs (ίδια με πριν).
 - Στην πραγματική βάση τα ήδη σωσμένα shots κρατούν γραμμές `li` στον πίνακα `event` μέχρι το επόμενο Save (το `save_breakdown` σβήνει πρώτα τα παλιά γεγονότα). Το `show`/`export` δεν τις διαβάζουν (ξαναϋπολογίζουν).
 
+**Εφαρμογή Windows, βήμα 1 (PyInstaller).** Ο χρήστης θέλει εφαρμογή που εγκαθίσταται και τρέχει χωρίς Python (επιλογή 3: PyInstaller + Inno Setup, DECISIONS 2026-12-04).
+- `uv add --dev pyinstaller` (6.22.3). Νέα αρχεία: `packaging/gui_entry.py` (σημείο εκκίνησης: `from arccharcalc.gui import run; run()`· το PyInstaller θέλει script, όχι entry point)
+  και `packaging/build.ps1` (`pyinstaller --onedir --windowed`, έξοδος και `.spec` στο `../results/app/`, εκτός repo· `-Out` για άλλο φάκελο).
+- Αποτέλεσμα: `../results/app/dist/ArcCharCalc/ArcCharCalc.exe` + `_internal/`, 160 MB. Στο `warn-ArcCharCalc.txt` μόνο `numpy._core.*` (γνωστά ψευδή: ονόματα τύπων, όχι modules).
+- Έλεγχος 1: το `.exe` ανοίγει παράθυρο με τίτλο «ArcCharCalc» (EnumWindows, 25 s, χωρίς παράθυρο σφάλματος).
+- Έλεγχος 2: script ελέγχου (τ_A, C_g, Up αντοχής· τ_B, Up και όλα τα events των 9 shots από τα raw) τρεγμένο με `uv run` και ως console `.exe` του ίδιου PyInstaller:
+  **ίδιες και οι 33 γραμμές** (6 δεκαδικά). τ_A = −0,075162 µs, C_g = 18,1267 pF, Up_w = 103,931 kV, 15.5/00001 Up = 148,058 kV.
+  Το script: `scratch/check_frozen.py`· χρήση `uv run pyinstaller scratch\check_frozen.py --onedir --distpath <tmp>` και μετά `<tmp>\check_frozen\check_frozen.exe <campaign dir>`.
+- Γνωστό, για το βήμα 2: στο `.exe` δεν υπάρχει git repo, άρα το `_git_commit` γράφει `unknown` στη βάση. Θα γράφει την έκδοση του `pyproject.toml`.
+- Ο φάκελος της campaign λέγεται πλέον `../data/raw/56-1-2sheds_LI-1.2-50_pos` (χωρίς ημερομηνία).
+
+**Εφαρμογή Windows, βήμα 2 (εικονίδιο, έκδοση).**
+- `packaging/make_icon.py`: κρουστική τάση (διπλοεκθετική) που κόβεται στη διάσπαση (πορτοκαλί), λευκή σε σκούρο μπλε· Pillow (έρχεται με το matplotlib, όχι νέα εξάρτηση)·
+  `.ico` 16–256 px. Φτιάχνεται από το `build.ps1` στο `../results/app/`, όχι στο repo (χωρίς δυαδικό αρχείο στο git).
+- `build.ps1`: `--icon` (εικονίδιο του `.exe`), `--add-data <ico>;arccharcalc` (ίδιο εικονίδιο για το παράθυρο), `--copy-metadata arccharcalc` (η έκδοση για το `importlib.metadata.version`).
+- `gui.py`: τίτλος `ArcCharCalc <έκδοση>`· `root.iconbitmap` μόνο αν υπάρχει το `.ico` δίπλα στο `gui.py` (μέσα στο `.exe`· με `uv run` μένει το εικονίδιο της Tk).
+- `db.py`, `_git_commit`: μέσα στο `.exe` (`sys.frozen`, το βάζει μόνο το PyInstaller) γράφει `v` + έκδοση του `pyproject.toml`, π.χ. `v0.1.0`· αλλιώς όπως πριν (commit / `-dirty` / `unknown`).
+  Μόνο το σχόλιο του σχήματος άλλαξε· το `connect` δεν συγκρίνει το κείμενο του σχήματος, άρα οι υπάρχουσες βάσεις ανοίγουν κανονικά.
+- Έλεγχοι: παράθυρο «ArcCharCalc 0.1.0» (EnumWindows)· εικονίδιο του `.exe` (ExtractAssociatedIcon) το νέο· `scratch/check_frozen.py` (+ γραμμή `_git_commit`):
+  `uv run` → `5312083…-dirty`, `.exe` → `v0.1.0`· οι 33 γραμμές αριθμών ίδιες με το βήμα 1 και στα δύο.
+- Αλλαγή εικονιδίου (ίδια μέρα): η εικόνα του χρήστη (κεραυνός, «ACC», 1024×1024 JPG· πρωτότυπο `../results/app_icon.jpg`) αντιγράφηκε στο `packaging/app_icon.jpg`.
+  Το `make_icon.py` τώρα: floodfill από τις 4 γωνίες (thresh 60) = λευκό φόντο → διάφανο (ο λευκός κεραυνός δεν αγγίζει το περίγραμμα, άρα μένει)·
+  θόλωμα 1,5 px στη μάσκα (μαλακή άκρη)· κόψιμο στο σκούρο τετράγωνο (866×890 px) και κεντράρισμα σε τετράγωνο χωρίς παραμόρφωση· `.ico` 16–256 px.
+  Έλεγχος: προεπισκόπηση 256/48/32/16 px (στα 16 px φαίνεται μόνο ο κεραυνός, το «ACC» όχι)· εικονίδιο του `.exe` το νέο· παράθυρο «ArcCharCalc 0.1.0».
+
+**Εφαρμογή Windows, βήμα 3 (installer).**
+- Inno Setup 6.7.3 (`winget install JRSoftware.InnoSetup --scope user`) → `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`.
+- `packaging/installer.iss`: σταθερό `AppId` {ECFBF7D0-2436-46A9-A59C-04B6285BB6A3} (ποτέ αλλαγή)· `PrivilegesRequired=lowest` → εγκατάσταση ανά χρήστη στο
+  `%LOCALAPPDATA%\Programs\ArcCharCalc`, χωρίς admin· Start menu, προαιρετικό εικονίδιο στην επιφάνεια εργασίας, «Εκκίνηση» στο τέλος·
+  `[InstallDelete]` σβήνει το παλιό `{app}\_internal` πριν την αντιγραφή (καμία βιβλιοθήκη παλιάς έκδοσης δεν μένει)· lzma2 solid (160 → 46 MB).
+- `build.ps1`: μετά το PyInstaller, έκδοση από `importlib.metadata.version` (ίδια πηγή με την εφαρμογή) → `ISCC /DAppVersion=… /DOut=…` → `../results/app/ArcCharCalc-<version>-Setup.exe`.
+  Χωρίς Inno Setup: σφάλμα με την εντολή εγκατάστασης.
+- Έλεγχος (σιωπηλά, `/VERYSILENT`): (1) εγκατάσταση: `.exe`, Start menu, καταχώριση «ArcCharCalc 0.1.0» στα εγκατεστημένα· (2) η εγκατεστημένη ανοίγει «ArcCharCalc 0.1.0»·
+  (3) ξανά Setup από πάνω: αρχείο-δόλωμα στο `_internal` σβήστηκε, μία καταχώριση· (4) `unins000.exe`: φάκελος, συντόμευση, καταχώριση έφυγαν.
+- Ο χρήστης έτρεξε όλο τον κύκλο: δουλεύει. Ζήτησε (α) πιο μίνιμαλ εικονίδιο, που δεν χαλάει στα μικρά μεγέθη, με έναν κεραυνό στο κέντρο, (β) πλήρες όνομα μετά την εγκατάσταση.
+  - (α) `make_icon.py`: σκούρο μπλε στρογγυλεμένο τετράγωνο (12, 42, 74), κεραυνός-πολύγωνο 7 σημείων σε κυανό (92, 225, 255), στο 82 % γύρω από το κέντρο.
+    Το `packaging/app_icon.jpg` βγήκε από το repo (πρωτότυπο στο `../results/app_icon.jpg`). Προεπισκόπηση 256/48/32/16 px: ο κεραυνός διαβάζεται και στα 16 px.
+  - (β) «Arc Characteristics Calculator» στο `AppName`, `AppVerName`, συντομεύσεις Start menu/επιφάνειας εργασίας, «Εκκίνηση», τίτλο παραθύρου (`gui.py`).
+    Ονόματα αρχείων/φακέλων μένουν `ArcCharCalc` (χωρίς κενά). `[InstallDelete]` σβήνει τις παλιές συντομεύσεις `ArcCharCalc.lnk` των πρώτων builds.
+  - Έλεγχος ανανέωσης: Setup παλιού build (με εικονίδιο επιφάνειας εργασίας) → νέο Setup από πάνω: μόνο «Arc Characteristics Calculator.lnk» σε Start menu και επιφάνεια
+    εργασίας, στα εγκατεστημένα «Arc Characteristics Calculator 0.1.0», παράθυρο με τον ίδιο τίτλο, νέο εικονίδιο στο `.exe`· απεγκατάσταση: όλα καθαρά.
+- Μετά την ανανέωση ο χρήστης έβλεπε το **παλιό εικονίδιο** σε επιφάνεια εργασίας, γραμμή εργασιών και Start menu. Τα αρχεία ήταν σωστά (εικονίδιο μέσα στο εγκατεστημένο `.exe`
+  = νέο, `.ico` παραθύρου = νέο, συντομεύσεις → σωστό `.exe` με `IconLocation ,0`) → **cache εικονιδίων του Explorer** (ίδια διαδρομή `.exe`, κρατά το παλιό).
+  Διόρθωση: `ie4uinit.exe -show` (μία φορά) και `ChangesAssociations=yes` στο `installer.iss` (ο Explorer ξαναδιαβάζει τα εικονίδια μετά από κάθε εγκατάσταση).
+  Το νέο Setup τρέχτηκε σιωπηλά πάνω στην εγκατάσταση του χρήστη (κράτησε το εικονίδιο της επιφάνειας εργασίας).
+
+**Εφαρμογή Windows, βήμα 4 (README).** Νέα ενότητα «Install the Windows app (no Python needed)» πριν το §1: σύνδεσμος του Setup (OneDrive/SharePoint ΑΠΘ, από τον χρήστη),
+SmartScreen (More info → Run anyway), Smart App Control, εγκατάσταση ανά χρήστη, New database / Import, ανανέωση και απεγκατάσταση. Νέο §1.8 «Build the Windows app»
+(Inno Setup, `version` → `uv sync` → `build.ps1`, τι βγαίνει στο `../results/app/`, τα αρχεία του `packaging/`). Ονόματα κουμπιών ελεγμένα στο `gui.py`. Η αρίθμηση των §1–5 δεν άλλαξε.
+
 ## Παράρτημα: αρχικό πλάνο (αυτούσιο από το παλιό PLAN, 2026-12-01)
 
 ### Context

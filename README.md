@@ -19,6 +19,29 @@ What it computes, per breakdown shot:
 
 Units everywhere: µs, kV, A, µC, nF (pF in the GUI for C_g), mJ.
 
+## Install the Windows app (no Python needed)
+
+To only use the program on Windows (64-bit), install it like any other app. You do not need git,
+uv or Python, nor administrator rights.
+
+1. Download **`ArcCharCalc-<version>-Setup.exe`**:
+   [latest Setup](https://aristotleuniversity-my.sharepoint.com/:u:/g/personal/lykasilias_office365_auth_gr/IQB4E9_0mxhDSaOm5_zmUkaMAQs9S049xRAbet2FE6vHxKg?e=iJCN3A).
+2. Run it. The Setup is not digitally signed, so Windows shows *"Windows protected your PC"*:
+   press **More info → Run anyway**. If **Smart App Control** is on, Windows blocks the app with no
+   such option; it can only be turned off in Windows Security → App & browser control.
+3. The app is installed for your user only (`%LOCALAPPDATA%\Programs\ArcCharCalc`) and appears in
+   the Start menu as **Arc Characteristics Calculator**.
+4. In the window: `New database…` (choose where the database is saved, e.g. a `results` folder),
+   then `Import campaign folder…` with the oscilloscope data, organised as in **section 2**.
+   Then see **section 3** for the GUI.
+
+The app holds no data. Databases and campaign folders stay where you put them, outside the app.
+
+**Update:** download the newer Setup and run it over the installed one. Your databases and data
+are not touched. **Uninstall:** Windows Settings → Apps → Arc Characteristics Calculator.
+
+The version is shown in the window title and is stored with every saved analysis.
+
 ## 1. Download and run on your computer
 
 Works on Windows, macOS and Linux. You need two tools: **git** (to download the code) and
@@ -151,6 +174,22 @@ are outside it and stay untouched.)
 | `No module named '_tkinter'` (Linux) | The Python in use has no Tk. Install it (`sudo apt install python3-tk`) or let uv use its own Python: `uv python install 3.12`, then `uv sync` again. |
 | `Database file … not found` | Wrong path to the database, or the command was not run from the `ArcCharCalc` folder. |
 | An error box in the GUI | The full traceback is printed in the terminal the GUI was started from. |
+
+### 1.8 Build the Windows app (new version of the Setup)
+
+Needs, once, Inno Setup: `winget install JRSoftware.InnoSetup`. Then, from the `ArcCharCalc` folder:
+
+1. Raise `version` in `pyproject.toml` (e.g. `0.1.0` → `0.2.0`), then run `uv sync`.
+2. Run `.\packaging\build.ps1`.
+
+It writes, outside the repository, to `../results/app/`:
+
+- `dist/ArcCharCalc/`: the app folder (PyInstaller); `ArcCharCalc.exe` runs without Python;
+- `ArcCharCalc-<version>-Setup.exe`: the installer (Inno Setup) to share.
+
+The files are in `packaging/`: `gui_entry.py` (start script), `make_icon.py` (draws the icon),
+`installer.iss` (installer settings), `build.ps1` (all steps). The build is a snapshot of the
+code: after a change in `src/`, build again. For daily work keep using `uv run arccharcalc gui`.
 
 ## 2. How the data must be organised
 

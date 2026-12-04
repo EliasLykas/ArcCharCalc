@@ -9,7 +9,9 @@ import re
 import sqlite3
 import dataclasses
 import subprocess
+import sys
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +59,7 @@ CREATE TABLE IF NOT EXISTS withstand_analysis (  -- one row per withstand shot: 
     up_kv         REAL NOT NULL,
     t1_us         REAL NOT NULL,
     saved         TEXT NOT NULL,          -- local time "YYYY-MM-DD HH:MM:SS"
-    git_commit    TEXT NOT NULL           -- code version; "-dirty" = uncommitted changes, "unknown" = no git
+    git_commit    TEXT NOT NULL           -- code version; "-dirty" = uncommitted changes, "v0.1.0" = installed app, "unknown" = no git
 );
 CREATE TABLE IF NOT EXISTS breakdown_analysis (  -- one row per breakdown shot: Phase B choices and values
     shot_id           INTEGER PRIMARY KEY REFERENCES shot(id),
@@ -124,7 +126,12 @@ def _shot_id(con: sqlite3.Connection, campaign: str, level: str, number: int) ->
 
 
 def _git_commit() -> str:
-    """Commit of the code that runs now, with "-dirty" if there are uncommitted changes ("unknown" without git)."""
+    """Commit of the code that runs now, with "-dirty" if there are uncommitted changes ("unknown" without git).
+
+    In the installed app (PyInstaller) there is no git repository: the version from pyproject.toml, e.g. "v0.1.0".
+    """
+    if getattr(sys, "frozen", False):  # set only by PyInstaller
+        return "v" + version("arccharcalc")
     code_dir = Path(__file__).parent
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=code_dir,
