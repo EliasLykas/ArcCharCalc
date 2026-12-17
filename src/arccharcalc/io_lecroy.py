@@ -62,6 +62,8 @@ def read_shot(level_dir: Path, level: str, shot: int, channels: dict[str, str | 
     t = raw["u"][0][:n]
     waveforms = {}
     for role, (t_ch, v) in raw.items():
+        if len(v) == 0:
+            raise ValueError(f"Channel {channels[role]} of shot {shot} is missing or empty")
         if not np.array_equal(t, t_ch[:n]):
             raise ValueError(f"Time axis of {channels[role]} differs from the voltage channel")
         waveforms[role] = v[:n]

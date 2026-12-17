@@ -327,7 +327,7 @@ def load_shot(con: sqlite3.Connection, campaign: str, level: str, number: int) -
 def import_campaign(
     con: sqlite3.Connection, campaign_dir: Path, polarity: int, channels: dict[str, str | None] = DEFAULT_CHANNELS,
     progress: Callable[[str, int, int], None] | None = None,
-) -> tuple[int, int]:
+) -> tuple[int, int, list[str]]:
     """Copy all shots of one campaign folder into the database. The raw files are only read.
 
     channels maps each role to its oscilloscope channel (see io_lecroy.DEFAULT_CHANNELS); "u" and "i_coarse" are
@@ -339,9 +339,14 @@ def import_campaign(
     changed, a ValueError is raised: raw data should never change. A campaign already stored with another
     polarity or other channels also raises a ValueError.
 
+    Badly saved folders (e.g. C3_x_00001, C4_x_00002 for one shot): a shot whose i_coarse file is missing or
+    does not match the voltage (read_shot's ValueError) is left out and reported; a missing or mismatched i_fine
+    is only dropped (stored as NULL), the shot kept.
+
     progress, if given, is called before each shot with (shot name, shots done, all shots), e.g. for a progress bar.
 
-    Returns (new, skipped): the number of shots added and skipped.
+    Returns (new, skipped, bad): the number of shots added and skipped (already stored), and one line
+    "level/number: reason" per shot left out.
     """
     mapping = tuple(channels.get(role) for role in ROLES)  # (u, i_coarse, i_fine)
     names = [name for name in mapping if name is not None]
@@ -365,6 +370,7 @@ def import_campaign(
 
         u_name = channels["u"]
         new = skipped = 0
+        bad = []
         u_files = [f for level_dir in sorted(p for p in campaign_dir.iterdir() if p.is_dir())
                    for f in sorted(level_dir.glob(f"{u_name}_*.csv"))]  # all first: their number is the total
         for i, u_file in enumerate(u_files):
@@ -377,7 +383,11 @@ def import_campaign(
             level, number = m.group(1), int(m.group(2))
             files = {role: level_dir / f"{name}_{level}_{number:05d}.csv"
                      for role, name in zip(ROLES, mapping) if name is not None}
-            sha = _sha256([files[role] for role in HASH_ORDER if role in files])
+            files = {role: f for role, f in files.items() if f.is_file()}  # badly saved folders: a channel may be missing
+            if "i_coarse" not in files:
+                bad.append(f"{level}/{number:05d}: no {mapping[1]} file")
+                continue
+            sha =_sha256([files[role] for role in HASH_ORDER if role in files])
 
             old = con.execute(
                 "SELECT sha256 FROM shot WHERE campaign_id = ? AND level = ? AND number = ?",
@@ -389,8 +399,16 @@ def import_campaign(
                 skipped += 1
                 continue
 
-            t, waveforms = read_shot(level_dir, level, number, channels)
-            n = [read_lecroy_header(files[role])[0] if role in files else None for role in ROLES]
+            shot_channels = {role: (name if role in files else None) for role, name in zip(ROLES, mapping)}
+            try:
+                t, waveforms = read_shot(level_dir, level, number, shot_channels)
+            except ValueError:  # e.g. a file of another shot (time axis differs): retry without the optional i_fine
+                try:
+                    t, waveforms = read_shot(level_dir, level, number, {**shot_channels, "i_fine": None})
+                except ValueError as e:
+                    bad.append(f"{level}/{number:05d}: {e}")
+                    continue
+            n = [read_lecroy_header(files[role])[0] if role in waveforms else None for role in ROLES]
             trig_time = read_lecroy_header(files["u"])[1]
             con.execute(
                 "INSERT INTO shot (campaign_id, level, number, is_withstand, trig_time, n_u, n_i_coarse, n_i_fine,"
@@ -399,6 +417,6 @@ def import_campaign(
                  sha, _blob(t), *(_blob(waveforms[role]) if role in waveforms else None for role in ROLES)),
             )
             new += 1
-        if new + skipped == 0:  # e.g. a wrong voltage channel: nothing to import (the campaign row is rolled back too)
+        if not u_files:  # e.g. a wrong voltage channel: nothing to import (the campaign row is rolled back too)
             raise ValueError(f"No {u_name}_<level>_<no>.csv files in the subfolders of {campaign_dir}")
-    return new, skipped
+    return new, skipped, bad

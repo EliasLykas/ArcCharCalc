@@ -91,9 +91,11 @@ def main() -> None:
                 raise ValueError(USAGE)
             channels = dict(zip(("u", "i_coarse", "i_fine"), names + [None]))  # [None]: no fine current if 2 names
         con = connect(Path(sys.argv[2]))
-        new, skipped = import_campaign(con, Path(sys.argv[3]), int(sys.argv[4]), channels)
+        new, skipped, bad = import_campaign(con, Path(sys.argv[3]), int(sys.argv[4]), channels)
         con.close()
-        print(f"Imported {new} new shots, skipped {skipped} already in the database")
+        print(f"Imported {new} new shots, skipped {skipped} already in the database, left out {len(bad)}")
+        for line in bad:
+            print("  " + line)
         return
 
     if len(sys.argv) > 1 and sys.argv[1] == "gui":

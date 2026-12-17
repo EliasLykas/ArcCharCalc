@@ -504,13 +504,16 @@ class App:
         if not folder:
             return
         channels = {role: (None if box.get() == NO_CHANNEL else box.get()) for role, box in self.channel_boxes.items()}
-        new, skipped = import_campaign(self.con, Path(folder), int(self.polarity_box.get()), channels,
+        new, skipped, bad = import_campaign(self.con, Path(folder), int(self.polarity_box.get()), channels,
                                        progress=lambda text, done, total: self._show_progress("Import", text, done, total))
         self._close_progress()
         self._fill_campaigns()
         self.campaign_box.set(Path(folder).name)
         self._fill_shots()
-        messagebox.showinfo("Import", f"Imported {new} new shots, skipped {skipped} already in the database")
+        text = f"Imported {new} new shots, skipped {skipped} already in the database"
+        if bad:  # badly saved shots: name them, so nothing is lost silently
+            text += f"\n\nLeft out {len(bad)}:\n" + "\n".join(bad[:20]) + ("\n..." if len(bad) > 20 else "")
+        messagebox.showinfo("Import", text)
 
     def _run(self) -> None:
         """Phase A once, then for each chosen breakdown shot Phase B and 3-4, with the automatic values."""
