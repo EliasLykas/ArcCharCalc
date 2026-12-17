@@ -323,18 +323,34 @@ database); it closes by itself at the end. The main window opens at the centre o
    subfolders, not a level subfolder). A message shows how many shots were added or skipped.
 3. **Campaign.** Choose it in the list. The withstand and breakdown shots fill in.
 4. **Withstand shot.** Choose the shot used as reference (if the campaign has several).
-5. **Breakdown shots.** All are selected; Ctrl/Shift-click to choose a subset.
-6. **Run.** Processes the withstand (Phase A) and each chosen shot (Phase B and events) with the
+5. **Breakdown shots.** All are ticked (☑); click a shot to tick or untick it, or use **All** /
+   **None**. Run, Save and Export work on the ticked shots. A `*` after a shot in this list means it
+   was changed by hand (its τ_B or amplitude, or τ_A or C_g of the withstand) and not saved yet.
+6. **Run.** Processes the withstand (Phase A) and each ticked shot (Phase B and events) with the
    automatic values. A shot that fails (e.g. no current peak) is skipped and listed in a warning;
    the others are kept. The table shows per shot: Up, amplitude, τ_B, T1 and the times of
    fj, Ip1, Ip2. The line above it shows the withstand: Up, T1, τ_A, C_g.
-7. **Save.** Stores the withstand and all shots, with their current values (manual corrections
+7. **Save.** Stores the withstand and the ticked shots of the last Run, with their current values (manual corrections
    included) and the automatic ones. The database keeps one analysis per shot: saving a shot again
    replaces what was saved before (no history; the code version is stored with it). Nothing is
    stored until you press it. Computed waveforms are not stored: they are computed again from the
    raw shot and the stored values.
 
-A `*` next to a value means it was set by hand. `-` means the event or value was not found.
+A `*` next to a value in the table means it differs from the automatic value. `-` means the event
+or value was not found.
+
+8. **Export…** Exports what is **saved** in the database for the ticked shots (not unsaved changes).
+   A small window asks for the waveforms (`t_sync, u, i_coarse, i_fine, i_c, i_exc, q_coarse,
+   q_fine, q_g, q_exc, e_exc`), whether to include the withstand (`t_sync, u, q_coarse`) and the
+   format; then you choose the folder. Before writing, a warning lists ticked shots that were never
+   saved (left out) and shots with unsaved changes (their saved values are exported).
+   - **.xlsx**: one file per shot, `<campaign>_<level>kV_<shot>[_withstand].xlsx`, sheets
+     `summary` (Up, T1, τ, amplitude, C_g, events) and `waveforms` (every sample).
+   - **.txt**: one file per shot and waveform, `<campaign>_<level>kV_<shot>[_withstand]_<name>.txt`,
+     as an ATP-EMTP point source: one `(t,value)` per line, t in s, value in kV, A, µC or mJ,
+     only t_sync ≥ 0, and a last point (t_last + 1 sample, 0) so the source ends at zero.
+
+   Files with the same name are overwritten.
 
 ### 3.2 Tab "Phase A (withstand)": τ_A and C_g
 
@@ -404,7 +420,7 @@ Everything the GUI does without manual corrections can also be done from the ter
 uv run arccharcalc import <db> <campaign folder> <+1|-1> [<voltage>,<coarse current>[,<fine current>]]
 uv run arccharcalc <db> <campaign> <level> <shot> <withstand level> <withstand shot>
 uv run arccharcalc show <db> <campaign>
-uv run arccharcalc export <db> <campaign> <output folder> [csv|xlsx]
+uv run arccharcalc export <db> <campaign> <output folder> [csv|xlsx|txt]
 ```
 
 Example (`<campaign>` is the folder name, `<shot>` the number without leading zeros):
@@ -420,8 +436,8 @@ uv run arccharcalc export ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_po
 The processing command saves the shot and its withstand; values saved before (e.g. corrected in
 the GUI) are kept, shots never saved get the automatic values. `show` prints and plots everything
 saved for a campaign, and `export` writes its computed waveforms, one CSV per shot named
-`<campaign>_w<withstand>_<level>kV_<shot>.csv`; `xlsx` (one workbook per withstand, with charts) is
-temporary and needs the dev dependencies (`uv sync` installs them). Both warn about a shot saved
+`<campaign>_w<withstand>_<level>kV_<shot>.csv`; `xlsx` and `txt` write all waveforms of every saved
+shot and its withstand, as the GUI's Export… (§3.1, step 8). All warn about a shot saved
 before the τ_A or C_g of its withstand changed: save it again.
 
 A database made before 2026-12-03 (with runs) is refused: it has to be migrated to a new file.

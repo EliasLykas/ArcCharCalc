@@ -106,3 +106,48 @@ def export_csv(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, name: s
         _write_csv(path, b.waveforms, [n for n in CSV_COLUMNS if n in b.waveforms])
         paths.append(path)
     return paths
+
+
+def shot_columns(shot: Withstand | Breakdown, columns: list[str]) -> dict[str, np.ndarray]:
+    """The chosen waveforms (names of CSV_COLUMNS) that this shot has, in CSV_COLUMNS order.
+
+    A withstand has only t_sync, u and q_coarse (none in runs stored before 2026-11-27); a breakdown without a
+    fine-scale current has no i_fine, q_fine.
+    """
+    wf = {"t_sync": shot.t_sync, "u": shot.u, "q_coarse": shot.q} if isinstance(shot, Withstand) else shot.waveforms
+    return {n: wf[n] for n in CSV_COLUMNS if n in columns and wf.get(n) is not None}
+
+
+def file_stem(campaign: str, shot: Withstand | Breakdown) -> str:
+    """Start of the exported file names of a shot, e.g. 56-1-2sheds_LI-1.2-50_pos_15.5kV_00001 (+ "_withstand")."""
+    return f"{campaign}_{shot.level}kV_{shot.shot:05d}" + ("_withstand" if isinstance(shot, Withstand) else "")
+
+
+def _positional(x: float) -> str:
+    """A number without exponent and with at most 15 decimals, e.g. 0.000000001 (not 1e-09), 48.91820219668384."""
+    return np.format_float_positional(x, precision=15, unique=True, trim="-")
+
+
+def export_txt(shots: list[Withstand | Breakdown], columns: list[str], out_dir: Path, campaign: str) -> list[Path]:
+    """Write one point-source file per shot and chosen waveform (not t_sync, the time axis), for ATP-EMTP; return the paths.
+
+    Format as the reference files (`SourceV3_70.txt`): one `(t,value)` per line, t in s, the value in the unit of
+    CSV_COLUMNS, CRLF, no header, no line break after the last line. Only t_sync >= 0 (decision 2026-12-17), and one
+    last point (t_last + dt, 0) so the source ends at zero. Files `<file_stem>_<name>.txt`, overwritten.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for shot in shots:
+        wf = shot_columns(shot, ["t_sync", *columns])
+        keep = wf["t_sync"] >= 0.0
+        t = wf["t_sync"][keep]
+        t = np.append(t, t[-1] + (t[-1] - t[-2])) * 1e-6  # us -> s
+        for name in wf:
+            if name == "t_sync":
+                continue
+            y = np.append(wf[name][keep], 0.0)
+            path = out_dir / f"{file_stem(campaign, shot)}_{name}.txt"
+            with open(path, "w", newline="") as f:  # newline="": write "\r\n" as given, no translation
+                f.write("\r\n".join(f"({_positional(a)},{_positional(b)})" for a, b in zip(t, y)))
+            paths.append(path)
+    return paths

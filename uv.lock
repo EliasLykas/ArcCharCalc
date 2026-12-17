@@ -18,12 +18,12 @@ source = { editable = "." }
 dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
+    { name = "openpyxl" },
     { name = "scipy" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "openpyxl" },
     { name = "pyinstaller" },
 ]
 
@@ -31,14 +31,12 @@ dev = [
 requires-dist = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.4" },
+    { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "scipy", specifier = ">=1.18.1" },
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "openpyxl", specifier = ">=3.1.5" },
-    { name = "pyinstaller", specifier = ">=6.22.3" },
-]
+dev = [{ name = "pyinstaller", specifier = ">=6.22.3" }]
 
 [[package]]
 name = "contourpy"

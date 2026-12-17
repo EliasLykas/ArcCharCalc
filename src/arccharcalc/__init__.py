@@ -17,13 +17,14 @@ from arccharcalc.db import (
 from arccharcalc.gui import run as run_gui
 from arccharcalc.io_lecroy import DEFAULT_CHANNELS
 from arccharcalc.pipeline import Breakdown, Withstand
-from arccharcalc.report import export_csv, plot_run, print_run
+from arccharcalc.report import CSV_COLUMNS, export_csv, export_txt, plot_run, print_run
+from arccharcalc.xlsx_export import export_xlsx
 
 USAGE = ("usage: arccharcalc <database file> <campaign> <level> <shot> <withstand level> <withstand shot>\n"
          "   or: arccharcalc gui [database file]\n"
          "   or: arccharcalc import <database file> <campaign folder> <polarity> [<voltage>,<coarse current>[,<fine current>]]\n"
          "   or: arccharcalc show <database file> <campaign>\n"
-         "   or: arccharcalc export <database file> <campaign> <output folder> [csv|xlsx]")
+         "   or: arccharcalc export <database file> <campaign> <output folder> [csv|xlsx|txt]")
 
 
 def _open_existing(db_file: str) -> sqlite3.Connection:
@@ -78,7 +79,7 @@ def main() -> None:
     #   arccharcalc show ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos
     # Write the computed waveforms of everything saved for a campaign to CSV, one file per shot (for checks in Excel):
     #   arccharcalc export ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos ../results/csv
-    # or one .xlsx per withstand shot with Excel charts (temporary, see xlsx_export.py):
+    # or one .xlsx per shot (summary + all waveforms), or one ATP point-source .txt per shot and waveform (t_sync >= 0):
     #   arccharcalc export ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos ../results/xlsx xlsx
 
     if len(sys.argv) > 1 and sys.argv[1] == "import":
@@ -117,7 +118,7 @@ def main() -> None:
         if len(sys.argv) < 5:
             raise ValueError(USAGE)
         fmt = sys.argv[5] if len(sys.argv) > 5 else "csv"
-        if fmt not in ("csv", "xlsx"):
+        if fmt not in ("csv", "xlsx", "txt"):
             raise ValueError(USAGE)
         con = _open_existing(sys.argv[2])
         campaign = sys.argv[3]
@@ -125,10 +126,9 @@ def main() -> None:
         con.close()
         paths = []
         for w, breakdowns in groups:
-            if fmt == "xlsx":
-                from arccharcalc.xlsx_export import export_xlsx  # imported here: openpyxl is only a dev dependency
-
-                paths.append(export_xlsx(w, breakdowns, Path(sys.argv[4]), _name(campaign, w)))
+            if fmt in ("xlsx", "txt"):
+                export = export_xlsx if fmt == "xlsx" else export_txt
+                paths += export([w, *breakdowns], list(CSV_COLUMNS), Path(sys.argv[4]), campaign)
             else:
                 paths += export_csv(w, breakdowns, Path(sys.argv[4]), _name(campaign, w))
         for p in paths:
