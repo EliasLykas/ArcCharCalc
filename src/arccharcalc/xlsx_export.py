@@ -83,7 +83,7 @@ def _withstand_sheet(wb: Workbook, w: Withstand) -> None:
     t_w = w.t_sync + w.tau
     u_fit = np.array([0.0, w.up])
     q = w.q if w.q is not None else np.array([])  # runs stored before 2026-11-27 have no withstand charge
-    columns = {"t_sync (us)": w.t_sync, "u (kV)": w.u, "q_c4 (uC)": q,
+    columns = {"t_sync (us)": w.t_sync, "u (kV)": w.u, "q_coarse (uC)": q,
                "t_w (us)": t_w, "u_double_exp (kV)": w.up * double_exp_pu(t_w),
                "fit u (kV)": u_fit, "fit q = C_g u (uC)": w.c_g * u_fit}
     n = _write_columns(ws, columns)
@@ -91,7 +91,7 @@ def _withstand_sheet(wb: Workbook, w: Withstand) -> None:
     _place(ws, [
         _chart(f"Withstand {w.level}kV/{w.shot}, Up {w.up:.3f} kV, tau_A {w.tau:+.4f} us", "Time (us)", "Amplitude (kV)",
                [_series(ws, 1, 2, 2, last, "Withstand"), _series(ws, 4, 5, 2, last, "Double exponential")]),
-        _chart(f"Q-V of withstand {w.level}kV/{w.shot} (C4), C_g {w.c_g * 1000:.2f} pF", "Voltage (kV)", "Charge (uC)",
+        _chart(f"Q-V of withstand {w.level}kV/{w.shot} (coarse current), C_g {w.c_g * 1000:.2f} pF", "Voltage (kV)", "Charge (uC)",
                [_series(ws, 2, 3, 2, last, "Q-V"), _series(ws, 6, 7, 2, 3, "Q = C_g U")]),
     ], "J")
 
@@ -104,7 +104,7 @@ def _breakdown_sheet(wb: Workbook, w: Withstand, b: Breakdown) -> None:
     lo, hi = min(times.values()) - 0.5, max(times.values()) + 1.0  # the window of plot_events
     inside = (wf["t_sync"] >= lo) & (wf["t_sync"] <= hi)
     u_lo, u_hi = wf["u"][inside].min(), wf["u"][inside].max()
-    columns = {f"{name} ({unit})": wf[name] for name, unit in CSV_COLUMNS.items()}
+    columns = {f"{name} ({unit})": wf[name] for name, unit in CSV_COLUMNS.items() if name in wf}  # i_fine optional
     columns["t_ref (us)"] = w.t_sync  # the scaled withstand reference, on its own axis as plot_run draws it
     columns["u_ref (kV)"] = b.amplitude * w.u / w.up
     # Vertical event lines: two points (t, lowest U) and (t, highest U) inside the window per event.
@@ -133,9 +133,9 @@ def _breakdown_sheet(wb: Workbook, w: Withstand, b: Breakdown) -> None:
         events_q,
         _chart(f"Discharge current, {name}", "Time (us)", "Current (A)",
                [line("i_exc", "I_exc = I - I_c"), line("i_c", "I_c = C_g * dU_ref/dt")]),
-        _chart(f"Charge, {name}", "Time (us)", "Charge (uC)", [line("q_c4", "Q (C4)"), line("q_g", "Q_g = C_g * U_ref")]),
-        _chart(f"Currents, {name}", "Time (us)", "Current (A)", [line("i_c4", "C4 (coarse)"), line("i_c2", "C2 (fine)")]),
-        _with_right_axis(_chart(f"Breakdown shot {b.level}kV/{b.shot}", "Time (us)", "Current C4 (A)", [line("i_c4", "Current C4")]),
+        _chart(f"Charge, {name}", "Time (us)", "Charge (uC)", [line("q_coarse", "Q (coarse)"), line("q_g", "Q_g = C_g * U_ref")]),
+        _chart(f"Currents, {name}", "Time (us)", "Current (A)", [line("i_coarse", "Coarse")] + ([line("i_fine", "Fine")] if "i_fine" in wf else [])),
+        _with_right_axis(_chart(f"Breakdown shot {b.level}kV/{b.shot}", "Time (us)", "Current, coarse (A)", [line("i_coarse", "Current, coarse")]),
                          "Voltage (kV)", [line("u", "Voltage")]),
     ], "R")
 

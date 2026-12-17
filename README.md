@@ -227,22 +227,26 @@ Rules:
 | File names | `C<channel>_<level>_<number>.csv`, e.g. `C3_15.5_00003.csv`. |
 | `<level>` | The charging level in kV, **taken from the file name**, not the folder. Must be a plain number with `.` as decimal point (`15.5`, not `15,5` or `15.5kV`): the expected peak of a breakdown is scaled by `level / withstand level`. Use the same level text in all three channels. |
 | `<number>` | The oscilloscope shot counter, **exactly 5 digits** (`00003`). Gaps are fine (shots without breakdown can be left out). |
-| Channels | Each shot needs **all three files**: `C2`, `C3` and `C4` with the same level and number. A shot is found through its `C3` file; a missing `C2` or `C4` stops the import. |
-| Other files | Any other file in a subfolder (e.g. `C1_…`, images, notes) is ignored, **except** a file whose name starts with `C3_` but does not match the pattern: that stops the import. |
+| Channels | Each shot needs one file per channel chosen at import (section 2.2), with the same level and number. A shot is found through its voltage file (e.g. `C3`); a missing current file stops the import, and so does a voltage channel with no files at all. |
+| Other files | Any other file in a subfolder (e.g. a channel not chosen, images, notes) is ignored, **except** a file whose name starts with the voltage channel (e.g. `C3_`) but does not match the pattern: that stops the import. |
 | Same level in two subfolders | Avoid it: level + number must identify a shot within the campaign. |
 
 ### 2.2 What each channel must be
 
-The scale factors are fixed in the code (`processing.py`), not read from the files:
+Which oscilloscope channel (`C1` … `C4`) measures what is chosen **once per campaign, at import**
+(GUI: the three channel lists next to `Import campaign folder…`; terminal: section 4), and shown
+next to the campaign in the GUI. It cannot be changed later: importing the same campaign again with
+other channels is refused. The fine-range current is optional: choose `none` for a campaign with only
+two channels (voltage and coarse current); the results are the same, only its plots and columns are missing.
 
-| Channel | Quantity | Conversion |
-| --- | --- | --- |
-| `C3` | Voltage, from the voltage divider | U (kV) = V · 1559.93 / 1000 |
-| `C4` | Current, coarse range (used for charge, C_g and all events) | I (A) = V · 100 |
-| `C2` | Current, fine range (may clip; used only for the plots) | I (A) = V · 100 |
+| Quantity | Default channel | Required | Conversion |
+| --- | --- | --- | --- |
+| Voltage, from the voltage divider | `C3` | yes | U (kV) = V · 1559.93 / 1000 |
+| Current, coarse range (used for charge, C_g and all events) | `C4` | yes | I (A) = V · 100 |
+| Current, fine range (may clip; used only for the plots) | `C2` | no | I (A) = V · 100 |
 
-If a new set-up uses other channels or other ratios, the constants in `processing.py` must be
-changed first (`DIVIDER_RATIO`, `CURRENT_SCALE`).
+The scale factors are fixed in the code (`processing.py`), not read from the files. If a new set-up
+uses other ratios, the constants in `processing.py` must be changed first (`DIVIDER_RATIO`, `CURRENT_SCALE`).
 
 ### 2.3 File format
 
@@ -267,7 +271,7 @@ Time,Ampl
 ### 2.4 What the recording must contain
 
 - **Pre-trigger part.** The offset of every channel is the mean from the start of the record up to
-  0.2 µs before the pulse starts, and the pulse start is detected from `C3` against the noise of
+  0.2 µs before the pulse starts, and the pulse start is detected from the voltage channel against the noise of
   the first 2 µs. So each record must start **at least ~2.5 µs before the pulse** with no signal
   in it (the existing data start at −5 µs).
 - **Sampling.** Tested with Δt = 1 ns and a −5…+45 µs window. Windows inside the code are given
@@ -313,7 +317,8 @@ database); it closes by itself at the end. The main window opens at the centre o
 ### 3.1 Tab "Data": choose, run, save
 
 1. **Database.** `Open database…` for an existing `.sqlite` file, or `New database…` to create one.
-2. **Import** (once per campaign). Set `Polarity for import` (`+1` / `-1`), then
+2. **Import** (once per campaign). Set the polarity (`+1` / `-1`) and the channel of the voltage,
+   the coarse current and the fine current (`none` if not recorded; section 2.2), then
    `Import campaign folder…` and choose the **campaign folder** (the one that contains the level
    subfolders, not a level subfolder). A message shows how many shots were added or skipped.
 3. **Campaign.** Choose it in the list. The withstand and breakdown shots fill in.
@@ -363,11 +368,11 @@ Plots:
 | `Voltage vs reference` | Breakdown voltage and the scaled withstand: check the fronts overlap. |
 | `Events` | U, I_exc, Q_exc, E_exc with the times of fj, Ip1, Ip2. |
 | `I_exc vs I_c` | Discharge current and the capacitive current subtracted from it. |
-| `Q vs Q_g` | Measured charge (C4), capacitive charge, discharge charge. |
-| `Currents C4/C2` | The two current channels on the same axis. |
-| `Current and voltage` | I (C4) and U on two y axes. |
+| `Q vs Q_g` | Measured charge (coarse current), capacitive charge, discharge charge. |
+| `Currents coarse/fine` | The two current channels on the same axis (only the coarse one if there is no fine channel). |
+| `Current and voltage` | I (coarse) and U on two y axes. |
 | `I_exc and Q_exc` | Discharge current and discharge charge on two y axes. |
-| `Current and charge (C4)` | Total measured current and charge (C4) on two y axes. |
+| `Current and charge (coarse)` | Total measured current and charge (coarse) on two y axes. |
 
 On the plots with two y axes, zero is at the same height on both.
 
@@ -396,7 +401,7 @@ as in the reference Excel. It always shows the current values, manual correction
 Everything the GUI does without manual corrections can also be done from the terminal:
 
 ```
-uv run arccharcalc import <db> <campaign folder> <+1|-1>
+uv run arccharcalc import <db> <campaign folder> <+1|-1> [<voltage>,<coarse current>[,<fine current>]]
 uv run arccharcalc <db> <campaign> <level> <shot> <withstand level> <withstand shot>
 uv run arccharcalc show <db> <campaign>
 uv run arccharcalc export <db> <campaign> <output folder> [csv|xlsx]
@@ -406,6 +411,7 @@ Example (`<campaign>` is the folder name, `<shot>` the number without leading ze
 
 ```
 uv run arccharcalc import ../results/arccharcalc.sqlite ../data/raw/56-1-2sheds_LI-1.2-50_pos +1
+uv run arccharcalc import ../results/two_channels.sqlite <campaign folder> +1 C3,C4
 uv run arccharcalc ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
 uv run arccharcalc show ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos
 uv run arccharcalc export ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos ../results/csv
@@ -426,6 +432,8 @@ A database made before 2026-12-03 (with runs) is refused: it has to be migrated 
 - Scale factors, generator parameters and detection thresholds are constants in the modules, not
   per-campaign settings.
 - `arc_i` (start of the arc) is not computed.
+- A database made before 2026-12-15 (columns `C2`, `C3`, `C4`) does not open ("old format"): create a new
+  database and import the campaigns again. Corrections saved by hand in the old one are not carried over.
 - On Windows, Smart App Control may block `uv run` with "os error 4551"; this is a Windows setting,
   not the program.
 - Method details, decisions and open questions: `plan/PLAN.md`, `plan/DECISIONS.md`, `plan/LOG.md`.

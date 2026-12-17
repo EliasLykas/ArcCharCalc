@@ -33,9 +33,17 @@ def read_lecroy_csv(path: Path) -> tuple[np.ndarray, np.ndarray]:
     return t*1e6, v
 
 
-def read_shot(level_dir: Path, level: str, shot: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
-    """Read channels C2, C3 and C4 of one shot.
+# Which oscilloscope channel measures what, per campaign (set at import). Roles: "u" voltage (divider, low-voltage
+# side), "i_coarse" current on the coarse scale (the whole event), "i_fine" the same current on a fine scale
+# (optional: None if it was not recorded). Default: the first campaign (56-1, 2024).
+DEFAULT_CHANNELS = {"u": "C3", "i_coarse": "C4", "i_fine": "C2"}
 
+
+def read_shot(level_dir: Path, level: str, shot: int, channels: dict[str, str | None]) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Read the channels of one shot, by role.
+
+    channels maps each role to its oscilloscope channel, e.g. {"u": "C3", "i_coarse": "C4", "i_fine": None}
+    (see DEFAULT_CHANNELS); a role mapped to None is not read.
     Files are named like `C3_15.5_00003.csv` inside the folder of the charging
     level (e.g. `15.5kV/`, or `11kV (Withstand Voltage)/` with level "11"):
     `level` is the "15.5" part, `shot` the oscilloscope number (counted from 0).
@@ -43,18 +51,18 @@ def read_shot(level_dir: Path, level: str, shot: int) -> tuple[np.ndarray, dict[
     The channels of one shot can differ by one sample (50001 vs 50002, e.g. in
     the 11 kV shot), so all are cut to the shortest length.
 
-    Returns (t, channels): the common time axis in microseconds and a dict
-    {"C2": ..., "C3": ..., "C4": ...} of amplitudes in volts.
+    Returns (t, waveforms): the common time axis in microseconds and a dict
+    {"u": ..., "i_coarse": ..., "i_fine": ...} of amplitudes in volts, only the roles that were read.
     """
     raw = {
-        name: read_lecroy_csv(level_dir / f"{name}_{level}_{shot:05d}.csv")
-        for name in ("C2", "C3", "C4")
+        role: read_lecroy_csv(level_dir / f"{name}_{level}_{shot:05d}.csv")
+        for role, name in channels.items() if name is not None
     }
     n = min(len(t_ch) for t_ch, _ in raw.values())
-    t = raw["C2"][0][:n]
-    channels = {}
-    for name, (t_ch, v) in raw.items():
+    t = raw["u"][0][:n]
+    waveforms = {}
+    for role, (t_ch, v) in raw.items():
         if not np.array_equal(t, t_ch[:n]):
-            raise ValueError(f"Time axis of {name} differs from the other channels")
-        channels[name] = v[:n]
-    return t, channels
+            raise ValueError(f"Time axis of {channels[role]} differs from the voltage channel")
+        waveforms[role] = v[:n]
+    return t, waveforms

@@ -15,12 +15,13 @@ from arccharcalc.db import (
     save_withstand,
 )
 from arccharcalc.gui import run as run_gui
+from arccharcalc.io_lecroy import DEFAULT_CHANNELS
 from arccharcalc.pipeline import Breakdown, Withstand
 from arccharcalc.report import export_csv, plot_run, print_run
 
 USAGE = ("usage: arccharcalc <database file> <campaign> <level> <shot> <withstand level> <withstand shot>\n"
          "   or: arccharcalc gui [database file]\n"
-         "   or: arccharcalc import <database file> <campaign folder> <polarity>\n"
+         "   or: arccharcalc import <database file> <campaign folder> <polarity> [<voltage>,<coarse current>[,<fine current>]]\n"
          "   or: arccharcalc show <database file> <campaign>\n"
          "   or: arccharcalc export <database file> <campaign> <output folder> [csv|xlsx]")
 
@@ -64,8 +65,10 @@ def _name(campaign: str, w: Withstand) -> str:
 
 def main() -> None:
     """Command line entry point (`uv run arccharcalc ...`): import, process, gui, show or export, from sys.argv."""
-    # Copy a campaign into the database (the raw CSVs are only read here):
+    # Copy a campaign into the database (the raw CSVs are only read here). Channels: voltage, coarse current and
+    # optionally fine current, e.g. C3,C4 (two channels); without them C3,C4,C2 (io_lecroy.DEFAULT_CHANNELS):
     #   arccharcalc import ../results/arccharcalc.sqlite ../data/raw/56-1-2sheds_LI-1.2-50_pos +1
+    #   arccharcalc import ../results/arccharcalc.sqlite ../data/raw/56-1-2sheds_LI-1.2-50_pos +1 C3,C4
     # Process one breakdown shot against a withstand shot of the same campaign and save it (all 6 arguments required).
     # Stored choices (e.g. corrected in the GUI) are kept; shots never saved get the automatic values:
     #   arccharcalc ../results/arccharcalc.sqlite 56-1-2sheds_LI-1.2-50_pos 15.5 3 11 0
@@ -81,8 +84,14 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "import":
         if len(sys.argv) < 5:
             raise ValueError(USAGE)
+        channels = DEFAULT_CHANNELS
+        if len(sys.argv) > 5:
+            names = sys.argv[5].split(",")
+            if len(names) not in (2, 3):
+                raise ValueError(USAGE)
+            channels = dict(zip(("u", "i_coarse", "i_fine"), names + [None]))  # [None]: no fine current if 2 names
         con = connect(Path(sys.argv[2]))
-        new, skipped = import_campaign(con, Path(sys.argv[3]), int(sys.argv[4]))
+        new, skipped = import_campaign(con, Path(sys.argv[3]), int(sys.argv[4]), channels)
         con.close()
         print(f"Imported {new} new shots, skipped {skipped} already in the database")
         return

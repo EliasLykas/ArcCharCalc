@@ -41,7 +41,7 @@ class Withstand:
     t_sync: np.ndarray  # μs, t_w - tau_A
     u: np.ndarray  # kV, positive (polarity applied)
     up: float  # kV, u.max()
-    c_g: float  # nF, from current channel "C4"
+    c_g: float  # nF, from the coarse current
     tau: float  # μs, tau_A (shift onto the double exponential)
     t1: float  # μs, front time 1.67 * (t90 - t30)
     q: np.ndarray | None  # μC, charge from C4 from t_sync = 0 (for the Q-V plot); None in runs stored before 2026-11-27
@@ -58,8 +58,8 @@ class Breakdown:
     tau: float  # μs, tau_B (shift onto the withstand reference)
     t1: float | None  # μs, front time; None if the front does not reach 90 %
     events: dict[str, dict[str, float]]  # e.g. {"fj": {"t": μs, "u": kV, "i_exc": A, "q_exc": μC, "e_exc": mJ}, "Ip1": {...}}
-    # On the samples of t_sync, polarity applied: "t_sync" (μs), "u" (kV), "i_c4", "i_c2", "i_c", "i_exc" (A),
-    # "q_c4", "q_c2", "q_g", "q_exc" (μC), "e_exc" (mJ).
+    # On the samples of t_sync, polarity applied: "t_sync" (μs), "u" (kV), "i_coarse", "i_fine", "i_c", "i_exc" (A),
+    # "q_coarse", "q_fine", "q_g", "q_exc" (μC), "e_exc" (mJ). "i_fine", "q_fine" only if the campaign has a fine channel.
     waveforms: dict[str, np.ndarray]
 
 
@@ -69,8 +69,8 @@ def align_withstand(t_w: np.ndarray, ch_w: dict[str, np.ndarray], polarity: int)
     Kept apart from `process_withstand` so that tau_A can be corrected by hand (GUI) before processing.
     t_w, ch_w: time (us) and raw channels (V) of the withstand shot, as `read_shot`/`load_shot` give them.
     """
-    t_end_w = offset_window_end(t_w, ch_w["C3"])
-    u_w = polarity * voltage_kv(t_w, ch_w["C3"], t_end_w)
+    t_end_w = offset_window_end(t_w, ch_w["u"])
+    u_w = polarity * voltage_kv(t_w, ch_w["u"], t_end_w)
     tau_a, _, _ = match(t_w, u_w, t_w, u_w.max() * double_exp_pu(t_w), 1)  # u_w is already positive
     return float(tau_a)
 
@@ -82,8 +82,8 @@ def process_withstand(
 
     t_w, ch_w: time (us) and raw channels (V) of the withstand shot, as `read_shot`/`load_shot` give them.
     """
-    t_end_w = offset_window_end(t_w, ch_w["C3"])  # one offset window for all withstand channels
-    u_w = polarity * voltage_kv(t_w, ch_w["C3"], t_end_w)
+    t_end_w = offset_window_end(t_w, ch_w["u"])  # one offset window for all withstand channels
+    u_w = polarity * voltage_kv(t_w, ch_w["u"], t_end_w)
     up_w = u_w.max()
     t1_w = front_time(t_w, u_w, up_w)
 
@@ -94,7 +94,7 @@ def process_withstand(
     front_w = cg_fit_window(t_w_sync, u_w)  # boolean mask of the fit window
     # Only C4: C2 clips the current front, so its charge, and hence its C_g, would be wrong (user, 2026-11-24).
     # Offset on t_w (t_end_w is a t_w time); the charge on t_w_sync, from t_sync = 0.
-    q_w = charge_uc(t_w_sync, polarity * current_a(t_w, ch_w["C4"], t_end_w), 0.0)  # μC
+    q_w = charge_uc(t_w_sync, polarity * current_a(t_w, ch_w["i_coarse"], t_end_w), 0.0)  # μC
     c_g, cg_se = cg_qv(u_w[front_w], q_w[front_w])  # nF; [front_w] keeps only the samples of the fit window
     # Check (kept for verification, not run): standard error of C_g and a fit with free intercept.
     # slope, intercept = np.polyfit(u_w[front_w], q_w[front_w], 1)
@@ -112,7 +112,7 @@ def align_breakdown(
     Kept apart from `process_breakdown` so that both can be corrected by hand (GUI) before processing.
     t, channels: time (us) and raw channels (V) of the breakdown shot, as `read_shot`/`load_shot` give them.
     """
-    u = voltage_kv(t, channels["C3"], offset_window_end(t, channels["C3"]))
+    u = voltage_kv(t, channels["u"], offset_window_end(t, channels["u"]))
     up = (polarity * u).max()  # with polarity, so it is also right for negative shots
     amplitude = breakdown_amplitude(up, w.up * float(level) / float(w.level))
     tau_b, _, _ = match(t, u, w.t_sync, amplitude * w.u / w.up, polarity)  # reference scaled to the amplitude
@@ -133,10 +133,10 @@ def process_breakdown(
     # print("Last time (us):   ", t[-1])
     # print("Time step (us):   ", t[1] - t[0])
 
-    t_end = offset_window_end(t, channels["C3"])  # one offset window per shot, from C3, for all channels
-    u = voltage_kv(t, channels["C3"], t_end)
+    t_end = offset_window_end(t, channels["u"])  # one offset window per shot, from C3, for all channels
+    u = voltage_kv(t, channels["u"], t_end)
     # Check (kept for verification, not run): quietness of the C3 offset window.
-    # mean, std, halves = baseline_stats(t, channels["C3"], t_end)
+    # mean, std, halves = baseline_stats(t, channels["u"], t_end)
     # print(f"\nOffset window end (us): {t_end:.3f}")
     # print(f"C3 baseline: mean {mean:.4f} V, std {std:.4f} V, half difference {halves:+.4f} V")
 
@@ -151,7 +151,7 @@ def process_breakdown(
 
     # Currents: same offset window as C3 (t_end), charge from t_sync = 0 (decision 2026-11-30).
     currents, charges = {}, {}
-    for name in ("C4", "C2"):
+    for name in [r for r in ("i_coarse", "i_fine") if r in channels]:  # i_fine is optional (two-channel campaigns)
         currents[name] = polarity * current_a(t, channels[name], t_end)
         charges[name] = charge_uc(t_sync, currents[name], 0.0)  # t_sync axis: 0.0 is t_sync = 0, not the oscilloscope's t = 0
         # Check (kept for verification, not run): offset window of the current channel and charge at a fixed point.
@@ -164,18 +164,18 @@ def process_breakdown(
     # Phase 3.1: capacitive charge Q_g = C_g * U_ref and discharge charge Q_exc = Q - Q_g, on the same time.
     # C4 and its own C_g (same channel). u_ref is interpolated on the measured samples (t_sync), np.interp keeps its edge values outside.
     q_g = w.c_g * np.where(t_sync >= 0, np.interp(t_sync, w.t_sync, u_ref), 0)  # nF * kV = uC
-    q_exc = charges["C4"] - q_g
+    q_exc = charges["i_coarse"] - q_g
     
     # Phase 3.2: capacitive current I_c = C_g * dU_ref/dt (Savitzky-Golay on the reference), I_exc = I - I_c.
     # The derivative is taken on the reference's own grid, then interpolated like u_ref above.
     i_c = np.interp(t_sync, w.t_sync, capacitive_current_a(w.t_sync, u_ref, w.c_g))
-    i_exc = currents["C4"] - i_c
+    i_exc = currents["i_coarse"] - i_c
 
     # Phase 4.1: discharge energy E_exc = ∫ U * I_exc dt from t_sync = 0 (U with polarity applied, so it is positive).
     e_exc = energy_mj(t_sync, polarity * u, i_exc, 0.0)
     # Check (kept for verification, not run): charges and energy at a fixed point after t_sync = 0.
     # k = np.searchsorted(t_sync, CHARGE_AT_US)
-    # print(f"t_sync = {CHARGE_AT_US:g} us:  Q {charges['C4'][k]:.3f}, Q_g {q_g[k]:.3f}, Q_exc {q_exc[k]:+.3f} uC")
+    # print(f"t_sync = {CHARGE_AT_US:g} us:  Q {charges['i_coarse'][k]:.3f}, Q_g {q_g[k]:.3f}, Q_exc {q_exc[k]:+.3f} uC")
     # print(f"E_exc at t_sync = {CHARGE_AT_US:g} us: {e_exc[k]:.2f} mJ")
 
     # Phase 4.2: events fj (final jump, before Ip1), Ip1 (first peak of I_exc) and Ip2 (second peak,
@@ -189,7 +189,7 @@ def process_breakdown(
     # the three imports at the top and "li" in gui.py (EVENTS, table columns) and xlsx_export.py (EVENT_NAMES).
     # # li (leader inception) on C2, lower noise than C4, same I_c; search up to fj or C2 near its ceiling, whichever is first.
     # # The ceiling is looked for only from the search start, so a C2 near its ceiling on the front cannot end the search early.
-    # i_c2 = currents["C2"]
+    # i_c2 = currents["i_fine"]
     # lo = int(np.searchsorted(t_sync, LI_SEARCH_FROM_US))
     # at_ceiling = i_c2[lo:] >= LI_C2_CEILING * i_c2.max()
     # k_ceiling = lo + int(np.argmax(at_ceiling)) if at_ceiling.any() else len(i_c2)
@@ -204,8 +204,10 @@ def process_breakdown(
 
     waveforms = {
         "t_sync": t_sync, "u": polarity * u,
-        "i_c4": currents["C4"], "i_c2": currents["C2"], "i_c": i_c, "i_exc": i_exc,
-        "q_c4": charges["C4"], "q_c2": charges["C2"], "q_g": q_g, "q_exc": q_exc,
+        "i_coarse": currents["i_coarse"], "i_c": i_c, "i_exc": i_exc,
+        "q_coarse": charges["i_coarse"], "q_g": q_g, "q_exc": q_exc,
         "e_exc": e_exc,
     }
+    if "i_fine" in currents:
+        waveforms["i_fine"], waveforms["q_fine"] = currents["i_fine"], charges["i_fine"]
     return Breakdown(level, shot, float(up), float(amplitude), float(tau_b), t1, events, waveforms)

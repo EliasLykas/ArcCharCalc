@@ -14,8 +14,8 @@ from arccharcalc.plotting import plot_charges, plot_events, plot_qv, plot_two_ax
 # the waveforms read from the database is not guaranteed.
 CSV_COLUMNS = {
     "t_sync": "us", "u": "kV",
-    "i_c4": "A", "i_c2": "A", "i_c": "A", "i_exc": "A",
-    "q_c4": "uC", "q_c2": "uC", "q_g": "uC", "q_exc": "uC",
+    "i_coarse": "A", "i_fine": "A", "i_c": "A", "i_exc": "A",
+    "q_coarse": "uC", "q_fine": "uC", "q_g": "uC", "q_exc": "uC",
     "e_exc": "mJ",
 }
 
@@ -32,18 +32,19 @@ def print_run(w: Withstand, breakdowns: list[Breakdown]) -> None:
         print(f"\nBreakdown shot: {b.level}kV/{b.shot}, Up (kV): {b.up:.3f}, tau_B (us): {b.tau:+.4f}, "
               f"in reference to a Withstand shot {w.level}kV/{w.shot}")
         print("Front time T1 (us): " + ("- (front does not reach 90 %)" if b.t1 is None else f"{b.t1:.3f}"))
-        print(f"C4 peak (A): {wf['i_c4'].max():.2f}")
-        print(f"C2 peak (A): {wf['i_c2'].max():.2f}")
+        print(f"Coarse current peak (A): {wf['i_coarse'].max():.2f}")
+        if "i_fine" in wf:
+            print(f"Fine current peak (A): {wf['i_fine'].max():.2f}")
 
         k0 = np.searchsorted(wf["t_sync"], 0.0)  # sample at t_sync = 0
-        print(f"\nC_g (C4) = {w.c_g * 1000:.2f} pF")
-        print(f"t_sync = 0:  Q {wf['q_c4'][k0]:.3f}, Q_g {wf['q_g'][k0]:.3f}, Q_exc {wf['q_exc'][k0]:+.3f} uC")
-        print(f"t_sync = 0:  I {wf['i_c4'][k0]:+.3f}, I_c {wf['i_c'][k0]:+.3f}, I_exc {wf['i_exc'][k0]:+.3f} A;  "
+        print(f"\nC_g (coarse current) = {w.c_g * 1000:.2f} pF")
+        print(f"t_sync = 0:  Q {wf['q_coarse'][k0]:.3f}, Q_g {wf['q_g'][k0]:.3f}, Q_exc {wf['q_exc'][k0]:+.3f} uC")
+        print(f"t_sync = 0:  I {wf['i_coarse'][k0]:+.3f}, I_c {wf['i_c'][k0]:+.3f}, I_exc {wf['i_exc'][k0]:+.3f} A;  "
               f"peak I_c {wf['i_c'].max():.2f} A")
         print(f"E_exc at t_sync = 0: {wf['e_exc'][k0]:+.4f} mJ")
         for name, ev in b.events.items():
             # Q and Q_g are not stored per event: interpolated on the stored waveforms, like the event values themselves.
-            q, q_g = (float(np.interp(ev["t"], wf["t_sync"], wf[x])) for x in ("q_c4", "q_g"))
+            q, q_g = (float(np.interp(ev["t"], wf["t_sync"], wf[x])) for x in ("q_coarse", "q_g"))
             print(f"{name:3s} t_sync {ev['t']:7.3f} us: U {ev['u']:6.1f} kV, I_exc {ev['i_exc']:6.1f} A, "
                   f"Q {q:7.2f} uC, Q_g {q_g:5.2f} uC, Q_exc {ev['q_exc']:7.2f} uC, E_exc {ev['e_exc']:8.1f} mJ")
 
@@ -60,7 +61,7 @@ def plot_run(w: Withstand, breakdowns: list[Breakdown]) -> None:
                   "in reference to a perfect double exponential", label_1="Withstand", label_2="Double exponential")
  """
     if w.q is not None:  # runs stored before 2026-11-27 have no withstand charge
-        plot_qv(w.t_sync, w.u, w.q, w.c_g, f"Q-V of withstand shot {w.level}kV/{w.shot} (C4)")
+        plot_qv(w.t_sync, w.u, w.q, w.c_g, f"Q-V of withstand shot {w.level}kV/{w.shot} (coarse current)")
     for b in breakdowns:
         wf, name = b.waveforms, f"breakdown shot {b.level}kV/{b.shot}"
         t_sync = wf["t_sync"]
@@ -68,16 +69,16 @@ def plot_run(w: Withstand, breakdowns: list[Breakdown]) -> None:
         """ plot_waveform(t_sync, wf["u"], w.t_sync, u_ref,
                       f"Breakdown shot {b.level}kV, shot: {b.shot}, Up (kV): {b.up:.3f}, tau_b (us): {b.tau:+.4f}, "
                       f"in reference to a Withstand shot {w.level}kV/{w.shot}", label_1="Breakdown", label_2="Withstand")
-        plot_waveform(t_sync, wf["i_c4"], t_sync, wf["i_c2"], f"Currents, {name}, on t_sync",
-                      label_1="C4 (coarse)", label_2="C2 (fine)", ylabel="Current (A)")
-        plot_two_axes(t_sync, wf["i_c4"], wf["u"], f"Breakdown shot {b.level}kV/{b.shot}, on t_sync",
-                      label_left="Current C4 (A)", label_right="Voltage (kV)") """
+        plot_waveform(t_sync, wf["i_coarse"], t_sync, wf.get("i_fine"), f"Currents, {name}, on t_sync",
+                      label_1="Coarse", label_2="Fine", ylabel="Current (A)")
+        plot_two_axes(t_sync, wf["i_coarse"], wf["u"], f"Breakdown shot {b.level}kV/{b.shot}, on t_sync",
+                      label_left="Current, coarse (A)", label_right="Voltage (kV)") """
         times = {ev_name: ev["t"] for ev_name, ev in b.events.items()}
         plot_events(t_sync, wf["u"], wf["i_exc"], wf["q_exc"], wf["e_exc"], times, f"Events, {name}, on t_sync",
                     window=(min(times.values()) - 0.5, max(times.values()) + 1.0))
         """ plot_waveform(t_sync, wf["i_exc"], t_sync, wf["i_c"], f"Discharge current, {name}, on t_sync",
                       label_1="I_exc = I - I_c", label_2="I_c = C_g * dU_ref/dt", ylabel="Current (A)")
-        plot_charges(t_sync, wf["q_c4"], wf["q_g"], wf["q_exc"], f"Charge, {name}, on t_sync") """
+        plot_charges(t_sync, wf["q_coarse"], wf["q_g"], wf["q_exc"], f"Charge, {name}, on t_sync") """
     plt.show()
 
 
@@ -92,7 +93,7 @@ def export_csv(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, name: s
     """Write the computed waveforms of a withstand and its breakdowns to CSV, one file per shot, and return the paths written.
 
     Format as the raw LeCroy CSVs (`,` separator, `.` decimal), 10 significant digits. Withstand: t_sync, u;
-    breakdown: all CSV_COLUMNS. Files `<name>_<level>kV_<shot>[_withstand].csv` in out_dir (created if missing,
+    breakdown: the CSV_COLUMNS it has (no i_fine, q_fine without a fine-scale current). Files `<name>_<level>kV_<shot>[_withstand].csv` in out_dir (created if missing,
     files with the same name are overwritten).
     """
     # shortcut: CSV only for checks in Excel; drop it or move the format to the .toml config if it stays.
@@ -102,6 +103,6 @@ def export_csv(w: Withstand, breakdowns: list[Breakdown], out_dir: Path, name: s
     paths = [path]
     for b in breakdowns:
         path = out_dir / f"{name}_{b.level}kV_{b.shot:05d}.csv"
-        _write_csv(path, b.waveforms, list(CSV_COLUMNS))
+        _write_csv(path, b.waveforms, [n for n in CSV_COLUMNS if n in b.waveforms])
         paths.append(path)
     return paths

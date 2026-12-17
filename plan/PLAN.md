@@ -30,6 +30,11 @@
   ανοίγει· τα 9 shots δίνουν ίδιους αριθμούς με το `uv run`. Βήμα 2 ✅: εικονίδιο (μίνιμαλ κεραυνός, `packaging/make_icon.py` στο build), τίτλος «Arc Characteristics Calculator 0.1.0»,
   στη βάση `v0.1.0` αντί για `unknown` μέσα στο `.exe`. Βήμα 3 ✅: installer `packaging/installer.iss` (Inno Setup 6.7.3) → `../results/app/ArcCharCalc-0.1.0-Setup.exe` (46 MB),
   εγκατάσταση ανά χρήστη χωρίς admin· εγκατάσταση, άνοιγμα, ανανέωση από πάνω, απεγκατάσταση ελέγχθηκαν Βήμα 4 ✅: README «Install the Windows app» + 1.8 «Build» (σύνδεσμος του Setup στο OneDrive του ΑΠΘ). Αργότερα: να θυμάται την τελευταία βάση (ο χρήστης: «όχι ακόμα»). LOG 2026-12-04.
+- 2026-12-15: **κανάλια ανά campaign (ρόλοι)** ✅: `u` / `i_coarse` / `i_fine` (το `i_fine` προαιρετικό → μετρήσεις με **2 κανάλια**), αντιστοίχιση σε C1–C4 στο import
+  (GUI: τρεις λίστες δίπλα στο Import, ετικέτα «Channels» δίπλα στην campaign· CLI: `import … +1 C3,C4`· προεπιλογή C3/C4/C2). Έξοδοι `i_c4`/`q_c4` → `i_coarse`/`q_coarse`, `i_c2`/`q_c2` → `i_fine`/`q_fine`
+  (και στα CSV/xlsx), γραφήματα «coarse/fine». 3 κανάλια: ίδιες κυματομορφές με πριν (όλοι οι πίνακες, 16 shots)· 2 κανάλια: ίδια γεγονότα και C_g, διαφορά μόνο στις άκρες της καταγραφής.
+  **Παλιές βάσεις δεν ανοίγουν: νέα βάση + import** (χωρίς μετάβαση, απόφαση χρήστη). Patch `channel-roles`, ΜΗ committed. Κλίμακες ανά campaign: συζήτηση. LOG 2026-12-15.
+- 2026-12-16: GUI, παράθυρο προόδου και στο Import (μπάρα + τρέχον αρχείο· `import_campaign(..., progress)`). Patch `import-progress`, ΜΗ committed. LOG 2026-12-16.
 - **Επόμενο:** αρνητική πολικότητα (Φάση 6: τα δεδομένα `56-2-2sheds_…_neg` υπάρχουν πλέον), ή arc_i (πρώτα γράφημα της U μετά την κατάρρευση, μετά κανόνας), ή μία από τις αποφάσεις παρακάτω.
 - Τεστ (`pytest`, ερώτηση πριν το `uv add`): στο τέλος του project. Περιπτώσεις στο LOG (2026-11-20, «Πού είμαστε», σημείο 2).
 - Προσωρινό: xlsx export (`xlsx_export.py`, `openpyxl` dev). Σβήνεται με διαγραφή του αρχείου, του κλάδου `xlsx` στο `export` του `__init__.py` και `uv remove --dev openpyxl`.
@@ -37,7 +42,7 @@
 
 ## Ισχύουσα μέθοδος (όπως είναι στον κώδικα, 2026-12-01)
 Μονάδες: µs, kV, A, µC, nF, mJ. Όλα τα μεγέθη με πρόσημο πολικότητας εφαρμοσμένο (θετικά).
-- **Εντολές:** `uv run arccharcalc import <db> <campaign dir> <±1>` · `<db> <campaign> <level> <shot> <w level> <w shot>` (αποθηκεύει, κρατά τις αποθηκευμένες αποφάσεις) · `show <db> <campaign>` ·
+- **Εντολές:** `uv run arccharcalc import <db> <campaign dir> <±1> [C3,C4[,C2]]` · `<db> <campaign> <level> <shot> <w level> <w shot>` (αποθηκεύει, κρατά τις αποθηκευμένες αποφάσεις) · `show <db> <campaign>` ·
   `export <db> <campaign> <dir> [csv|xlsx]` · `gui [db]` (και `arccharcalc-gui`). Βάση: `../results/arccharcalc.sqlite`· τα raw διαβάζονται μόνο στο `import`.
 - **Πολικότητα:** της campaign, δίνεται στο import.
 - **Offset** (`processing.py`): μέσος όρος από την αρχή της καταγραφής ως onset − `ONSET_MARGIN_US` 0,2 µs· onset από το C3 (βάση πρώτα `BASELINE_US` 2 µs, `ONSET_SIGMAS` 8σ,

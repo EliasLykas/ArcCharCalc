@@ -20,6 +20,7 @@ from matplotlib.figure import Figure
 from matplotlib.widgets import MultiCursor
 
 from arccharcalc.db import (
+    campaign_channels,
     campaign_polarity,
     connect,
     import_campaign,
@@ -32,6 +33,7 @@ from arccharcalc.db import (
     save_withstand,
 )
 from arccharcalc.generator import double_exp_pu
+from arccharcalc.io_lecroy import DEFAULT_CHANNELS
 from arccharcalc.pipeline import (
     Breakdown,
     Withstand,
@@ -46,11 +48,16 @@ CG_STEPS_NF = (0.0001, 0.001)  # 0.1 pF, 1 pF
 AMPLITUDE_STEPS_KV = (0.1, 1.0)
 
 PLOTS_A = ("Withstand vs double exponential", "Q-V (C_g)")
-PLOTS_B = ("Voltage vs reference", "Events", "I_exc vs I_c", "Q vs Q_g", "Currents C4/C2", "Current and voltage",
-           "I_exc and Q_exc", "Current and charge (C4)")
+PLOTS_B = ("Voltage vs reference", "Events", "I_exc vs I_c", "Q vs Q_g", "Currents coarse/fine", "Current and voltage",
+           "I_exc and Q_exc", "Current and charge (coarse)")
 
 # Tab Events: the rows, 4 per event as (key in Breakdown.events, label, format).
 EVENTS = ("fj", "Ip1", "Ip2")  # "li" deferred (draft 1), see pipeline.process_breakdown
+# Import: oscilloscope channels to choose from for each role (LeCroy WaveRunner, 4 channels); "none" = not recorded.
+CHANNEL_CHOICES = ("C1", "C2", "C3", "C4")
+NO_CHANNEL = "none"
+ROLE_LABELS = {"u": "Voltage", "i_coarse": "Current, coarse", "i_fine": "Current, fine"}
+
 EVENT_QUANTITIES = (("t", "t (μs)", "{:.4f}"), ("u", "U (kV)", "{:.2f}"), ("i_exc", "I_exc (A)", "{:.2f}"),
                     ("q_exc", "Q_exc (μC)", "{:.3f}"))
 
@@ -166,11 +173,26 @@ class App:
         self.campaign_box = ttk.Combobox(row, state="readonly", width=50)
         self.campaign_box.pack(side="left", padx=4)
         self.campaign_box.bind("<<ComboboxSelected>>", lambda e: self._fill_shots())
-        ttk.Label(row, text="Polarity for import").pack(side="left", padx=(16, 0))
+        self.channels_label = ttk.Label(row, text="")  # channels of the chosen campaign, as stored at import
+        self.channels_label.pack(side="left", padx=8)
+
+        # Import settings, chosen before the folder: polarity and the channel of each role (stored per campaign).
+        row = ttk.Frame(tab)
+        row.pack(fill="x", pady=(0, 4))
+        ttk.Label(row, text="Import:  polarity").pack(side="left")
         self.polarity_box = ttk.Combobox(row, state="readonly", width=4, values=("+1", "-1"))
         self.polarity_box.current(0)
         self.polarity_box.pack(side="left", padx=4)
-        ttk.Button(row, text="Import campaign folder…", command=self._import).pack(side="left")
+        self.channel_boxes: dict[str, ttk.Combobox] = {}
+        for role, label in ROLE_LABELS.items():
+            ttk.Label(row, text=label).pack(side="left", padx=(12, 0))
+            # only the fine current may be missing (two-channel measurements)
+            choices = CHANNEL_CHOICES + ((NO_CHANNEL,) if role == "i_fine" else ())
+            box = ttk.Combobox(row, state="readonly", width=5, values=choices)
+            box.set(DEFAULT_CHANNELS[role])
+            box.pack(side="left", padx=4)
+            self.channel_boxes[role] = box
+        ttk.Button(row, text="Import campaign folder…", command=self._import).pack(side="left", padx=(12, 0))
 
         row = ttk.Frame(tab)
         row.pack(fill="x")
@@ -394,7 +416,7 @@ class App:
         self.root.update_idletasks()  # show the cursor now, before the slow step starts
 
     def _show_progress(self, title: str, text: str, done: int, total: int) -> None:
-        """Run, Save: show `done` of `total` steps and the step starting now, in a small window made on the first
+        """Run, Save, Import: show `done` of `total` steps and the step starting now, in a small window made on the first
         call (with this title, at the centre of the main window)."""
         if self.progress is None:
             win = tk.Toplevel(self.root)
@@ -416,7 +438,7 @@ class App:
         win.update()  # draw it now: Run does not return to the event loop until it ends
 
     def _close_progress(self) -> None:
-        """Close the progress window of Run or Save, if open (also after an error)."""
+        """Close the progress window of Run, Save or Import, if open (also after an error)."""
         if self.progress is not None:
             self.progress[0].destroy()  # destroying the window also releases its grab
             self.progress = None
@@ -457,9 +479,13 @@ class App:
         """Fill the withstand and breakdown lists of the chosen campaign; all breakdown shots selected."""
         self.withstand_keys: list[tuple[str, int]] = []
         self.breakdown_keys: list[tuple[str, int]] = []
+        self.channels_label.config(text="")
         if self.campaign_box.get():
             for level, number, is_w in list_shots(self.con, self.campaign_box.get()):
                 (self.withstand_keys if is_w else self.breakdown_keys).append((level, number))
+            channels = campaign_channels(self.con, self.campaign_box.get())
+            self.channels_label.config(text="Channels:  " + ",  ".join(
+                f"{ROLE_LABELS[role]} {name or NO_CHANNEL}" for role, name in channels.items()))
         self.withstand_box.config(values=[_key(*k) for k in self.withstand_keys])
         if self.withstand_keys:
             self.withstand_box.current(0)
@@ -471,15 +497,16 @@ class App:
         self.shot_list.select_set(0, "end")
 
     def _import(self) -> None:
-        """Copy a campaign folder (raw CSVs, only read) into the open database, with the chosen polarity."""
+        """Copy a campaign folder (raw CSVs, only read) into the open database, with the chosen polarity and channels."""
         if self.con is None:
             raise ValueError("Open or create a database first")
         folder = filedialog.askdirectory(title="Campaign folder (the raw CSVs are only read)")
         if not folder:
             return
-        self._busy(True)
-        new, skipped = import_campaign(self.con, Path(folder), int(self.polarity_box.get()))
-        self._busy(False)
+        channels = {role: (None if box.get() == NO_CHANNEL else box.get()) for role, box in self.channel_boxes.items()}
+        new, skipped = import_campaign(self.con, Path(folder), int(self.polarity_box.get()), channels,
+                                       progress=lambda text, done, total: self._show_progress("Import", text, done, total))
+        self._close_progress()
         self._fill_campaigns()
         self.campaign_box.set(Path(folder).name)
         self._fill_shots()
@@ -657,7 +684,7 @@ class App:
         def draw(fig: Figure) -> None:
             name = _key(w.level, w.shot)
             if self.plot_a.get() == "Q-V (C_g)":
-                plot_qv(w.t_sync, w.u, w.q, w.c_g, f"Q-V of withstand shot {name} (C4)", fig=fig)
+                plot_qv(w.t_sync, w.u, w.q, w.c_g, f"Q-V of withstand shot {name} (coarse current)", fig=fig)
             else:  # as in report.plot_run
                 t_w = w.t_sync + w.tau
                 plot_waveform(w.t_sync, w.u, t_w, w.up * double_exp_pu(t_w),
@@ -699,18 +726,18 @@ class App:
                 plot_waveform(t_sync, wf["i_exc"], t_sync, wf["i_c"], f"Discharge current, {name}",
                               label_1="I_exc = I - I_c", label_2="I_c = C_g * dU_ref/dt", ylabel="Current (A)", fig=fig)
             elif kind == "Q vs Q_g":
-                plot_charges(t_sync, wf["q_c4"], wf["q_g"], wf["q_exc"], f"Charge, {name}", fig=fig)
-            elif kind == "Currents C4/C2":
-                plot_waveform(t_sync, wf["i_c4"], t_sync, wf["i_c2"], f"Currents, {name}",
-                              label_1="C4 (coarse)", label_2="C2 (fine)", ylabel="Current (A)", fig=fig)
+                plot_charges(t_sync, wf["q_coarse"], wf["q_g"], wf["q_exc"], f"Charge, {name}", fig=fig)
+            elif kind == "Currents coarse/fine":  # only the coarse one if the campaign has no fine channel
+                plot_waveform(t_sync, wf["i_coarse"], t_sync, wf.get("i_fine"), f"Currents, {name}",
+                              label_1="Coarse", label_2="Fine", ylabel="Current (A)", fig=fig)
             elif kind == "I_exc and Q_exc":
                 plot_two_axes(t_sync, wf["i_exc"], wf["q_exc"], f"Discharge current and charge, {name}",
                               label_left="I_exc (A)", label_right="Q_exc (μC)", fig=fig)
-            elif kind == "Current and charge (C4)":
-                plot_two_axes(t_sync, wf["i_c4"], wf["q_c4"], f"Total current and charge, {name}",
-                              label_left="I C4 (A)", label_right="Q C4 (μC)", fig=fig)
+            elif kind == "Current and charge (coarse)":
+                plot_two_axes(t_sync, wf["i_coarse"], wf["q_coarse"], f"Total current and charge, {name}",
+                              label_left="I coarse (A)", label_right="Q coarse (μC)", fig=fig)
             else:
-                plot_two_axes(t_sync, wf["i_c4"], wf["u"], name, label_left="Current C4 (A)", label_right="Voltage (kV)", fig=fig)
+                plot_two_axes(t_sync, wf["i_coarse"], wf["u"], name, label_left="Current, coarse (A)", label_right="Voltage (kV)", fig=fig)
 
         self._redraw(self.canvas_b, self.toolbar_b, self.cursor_b, self.yscale_b, draw, keep_view)
 

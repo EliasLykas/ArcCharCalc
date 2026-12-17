@@ -13,10 +13,11 @@ import sys
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
-from arccharcalc.io_lecroy import read_lecroy_header, read_shot
+from arccharcalc.io_lecroy import DEFAULT_CHANNELS, read_lecroy_header, read_shot
 from arccharcalc.pipeline import (
     Breakdown,
     Withstand,
@@ -35,7 +36,10 @@ CREATE TABLE IF NOT EXISTS campaign (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL UNIQUE,      -- campaign folder name, e.g. 2024-04-15_56-1-2sheds_LI-1.2-50_pos
     polarity   INTEGER NOT NULL CHECK (polarity IN (-1, 1)),
-    source_dir TEXT NOT NULL              -- where the raw CSVs were read from
+    source_dir TEXT NOT NULL,             -- where the raw CSVs were read from
+    ch_u        TEXT NOT NULL,            -- oscilloscope channel of each role, e.g. "C3" (io_lecroy.DEFAULT_CHANNELS)
+    ch_i_coarse TEXT NOT NULL,
+    ch_i_fine   TEXT                      -- NULL: no fine-scale current in this campaign
 );
 CREATE TABLE IF NOT EXISTS shot (
     id           INTEGER PRIMARY KEY,
@@ -43,18 +47,18 @@ CREATE TABLE IF NOT EXISTS shot (
     level        TEXT NOT NULL,           -- as in the file name, e.g. "15.5"
     number       INTEGER NOT NULL,        -- oscilloscope number, counted from 0
     is_withstand INTEGER NOT NULL CHECK (is_withstand IN (0, 1)),
-    trig_time    TEXT NOT NULL,           -- "YYYY-MM-DD HH:MM:SS", from the C3 header
-    n_c2 INTEGER NOT NULL, n_c3 INTEGER NOT NULL, n_c4 INTEGER NOT NULL,  -- samples per file, before the cut
-    sha256       TEXT NOT NULL,           -- of the C2, C3, C4 files together
+    trig_time    TEXT NOT NULL,           -- "YYYY-MM-DD HH:MM:SS", from the header of the voltage file
+    n_u INTEGER NOT NULL, n_i_coarse INTEGER NOT NULL, n_i_fine INTEGER,  -- samples per file, before the cut
+    sha256       TEXT NOT NULL,           -- of the files together, in the order HASH_ORDER
     t  BLOB NOT NULL,                     -- us, common time axis (read_shot)
-    c2 BLOB NOT NULL, c3 BLOB NOT NULL, c4 BLOB NOT NULL,  -- V, as recorded (no offset, no scaling)
+    u BLOB NOT NULL, i_coarse BLOB NOT NULL, i_fine BLOB,  -- V, as recorded (no offset, no scaling); i_fine may be NULL
     UNIQUE (campaign_id, level, number)
 );
 CREATE TABLE IF NOT EXISTS withstand_analysis (  -- one row per withstand shot: Phase A choices and values
     shot_id       INTEGER PRIMARY KEY REFERENCES shot(id),
     tau_a_us      REAL NOT NULL,          -- tau_A used (automatic or set by hand)
     tau_a_auto_us REAL NOT NULL,          -- from align_withstand
-    cg_nf         REAL NOT NULL,          -- C_g used (C4)
+    cg_nf         REAL NOT NULL,          -- C_g used (from i_coarse)
     cg_auto_nf    REAL NOT NULL,          -- from the Q-V fit at tau_a_us
     up_kv         REAL NOT NULL,
     t1_us         REAL NOT NULL,
@@ -87,7 +91,9 @@ CREATE TABLE IF NOT EXISTS event (        -- fj, Ip1, ... of a breakdown shot, a
 );
 """
 
-CHANNELS = ("C2", "C3", "C4")
+ROLES = ("u", "i_coarse", "i_fine")  # as in io_lecroy.DEFAULT_CHANNELS and the shot columns
+# Files in the SHA-256 in the order of the first format (C2, C3, C4), so shots imported before keep their hash.
+HASH_ORDER = ("i_fine", "u", "i_coarse")
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -96,6 +102,9 @@ def connect(path: Path) -> sqlite3.Connection:
     if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'run'").fetchone():  # ADR-001 file: other event table
         con.close()
         raise ValueError(f"{path} has the old format (runs, ADR-001): migrate it to a new file first")
+    if "c3" in [col[1] for col in con.execute("PRAGMA table_info(shot)")]:  # columns c2, c3, c4 before 2026-12-15
+        con.close()
+        raise ValueError(f"{path} has the old format (channels C2, C3, C4): migrate it to channel roles first")
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
     return con
@@ -274,6 +283,14 @@ def campaign_polarity(con: sqlite3.Connection, campaign: str) -> int:
     return row[0]
 
 
+def campaign_channels(con: sqlite3.Connection, campaign: str) -> dict[str, str | None]:
+    """Oscilloscope channel of each role, as stored at import, e.g. {"u": "C3", "i_coarse": "C4", "i_fine": None}."""
+    row = con.execute("SELECT ch_u, ch_i_coarse, ch_i_fine FROM campaign WHERE name = ?", (campaign,)).fetchone()
+    if row is None:
+        raise ValueError(f"Campaign {campaign} is not in the database (run `arccharcalc import` first)")
+    return dict(zip(ROLES, row))
+
+
 def list_campaigns(con: sqlite3.Connection) -> list[str]:
     """Names of all campaigns in the database, sorted."""
     return [name for (name,) in con.execute("SELECT name FROM campaign ORDER BY name")]
@@ -292,73 +309,96 @@ def list_shots(con: sqlite3.Connection, campaign: str) -> list[tuple[str, int, b
 def load_shot(con: sqlite3.Connection, campaign: str, level: str, number: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Read one shot from the database, in the same form as `read_shot`.
 
-    Returns (t, channels): the common time axis in microseconds and a dict
-    {"C2": ..., "C3": ..., "C4": ...} of amplitudes in volts. The arrays are
-    read-only views of the stored bytes (numpy raises an error if code writes into them).
+    Returns (t, waveforms): the common time axis in microseconds and a dict
+    {"u": ..., "i_coarse": ..., "i_fine": ...} of amplitudes in volts, without "i_fine" if the campaign has
+    none. The arrays are read-only views of the stored bytes (numpy raises an error if code writes into them).
     """
     row = con.execute(
-        "SELECT s.t, s.c2, s.c3, s.c4 FROM shot s JOIN campaign c ON c.id = s.campaign_id"
+        "SELECT s.t, s.u, s.i_coarse, s.i_fine FROM shot s JOIN campaign c ON c.id = s.campaign_id"
         " WHERE c.name = ? AND s.level = ? AND s.number = ?",
         (campaign, level, number),
     ).fetchone()
     if row is None:
         raise ValueError(f"Shot {level}/{number:05d} of campaign {campaign} is not in the database")
-    t, *channels = (np.frombuffer(blob, dtype=BLOB_DTYPE) for blob in row)
-    return t, dict(zip(CHANNELS, channels))
+    t = np.frombuffer(row[0], dtype=BLOB_DTYPE)
+    return t, {role: np.frombuffer(blob, dtype=BLOB_DTYPE) for role, blob in zip(ROLES, row[1:]) if blob is not None}
 
 
-def import_campaign(con: sqlite3.Connection, campaign_dir: Path, polarity: int) -> tuple[int, int]:
+def import_campaign(
+    con: sqlite3.Connection, campaign_dir: Path, polarity: int, channels: dict[str, str | None] = DEFAULT_CHANNELS,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> tuple[int, int]:
     """Copy all shots of one campaign folder into the database. The raw files are only read.
 
-    Every subfolder (one per charging level) is searched for `C3_<level>_<no>.csv`;
-    C2 and C4 of the same shot are read with `read_shot`. A subfolder whose name
-    contains "Withstand" holds withstand shots.
+    channels maps each role to its oscilloscope channel (see io_lecroy.DEFAULT_CHANNELS); "u" and "i_coarse" are
+    required, "i_fine" may be None. Every subfolder (one per charging level) is searched for the voltage files,
+    e.g. `C3_<level>_<no>.csv`; the other channels of the same shot are read with `read_shot`. A subfolder whose
+    name contains "Withstand" holds withstand shots.
 
     A shot already in the database with the same SHA-256 is skipped. If its files
-    changed, a ValueError is raised: raw data should never change.
+    changed, a ValueError is raised: raw data should never change. A campaign already stored with another
+    polarity or other channels also raises a ValueError.
+
+    progress, if given, is called before each shot with (shot name, shots done, all shots), e.g. for a progress bar.
 
     Returns (new, skipped): the number of shots added and skipped.
     """
+    mapping = tuple(channels.get(role) for role in ROLES)  # (u, i_coarse, i_fine)
+    names = [name for name in mapping if name is not None]
+    # Trust boundary: the names go into file paths and patterns, so only "C1", "C2", ... and each channel once.
+    if None in mapping[:2] or len(set(names)) != len(names) or not all(re.fullmatch(r"C\d", n) for n in names):
+        raise ValueError(f"Channels must be distinct C1, C2, ...; voltage and coarse current required: {channels}")
     with con:  # one transaction: all shots or none
-        row = con.execute("SELECT id, polarity FROM campaign WHERE name = ?", (campaign_dir.name,)).fetchone()
+        row = con.execute("SELECT id, polarity, ch_u, ch_i_coarse, ch_i_fine FROM campaign WHERE name = ?",
+                          (campaign_dir.name,)).fetchone()
         if row is None:
             campaign_id = con.execute(
-                "INSERT INTO campaign (name, polarity, source_dir) VALUES (?, ?, ?)",
-                (campaign_dir.name, polarity, str(campaign_dir.resolve())),
+                "INSERT INTO campaign (name, polarity, source_dir, ch_u, ch_i_coarse, ch_i_fine) VALUES (?, ?, ?, ?, ?, ?)",
+                (campaign_dir.name, polarity, str(campaign_dir.resolve()), *mapping),
             ).lastrowid
         elif row[1] != polarity:
             raise ValueError(f"Campaign {campaign_dir.name} is already stored with polarity {row[1]:+d}")
+        elif row[2:] != mapping:
+            raise ValueError(f"Campaign {campaign_dir.name} is already stored with channels {row[2:]} (u, i_coarse, i_fine)")
         else:
             campaign_id = row[0]
 
+        u_name = channels["u"]
         new = skipped = 0
-        for level_dir in sorted(p for p in campaign_dir.iterdir() if p.is_dir()):
-            for c3_file in sorted(level_dir.glob("C3_*.csv")):
-                m = re.fullmatch(r"C3_(.+)_(\d{5})\.csv", c3_file.name)
-                if m is None:
-                    raise ValueError(f"Unexpected file name: {c3_file}")
-                level, number = m.group(1), int(m.group(2))
-                files = [level_dir / f"{name}_{level}_{number:05d}.csv" for name in CHANNELS]
-                sha = _sha256(files)
+        u_files = [f for level_dir in sorted(p for p in campaign_dir.iterdir() if p.is_dir())
+                   for f in sorted(level_dir.glob(f"{u_name}_*.csv"))]  # all first: their number is the total
+        for i, u_file in enumerate(u_files):
+            if progress is not None:
+                progress(f"{u_file.parent.name}/{u_file.name}", i, len(u_files))
+            level_dir = u_file.parent
+            m = re.fullmatch(rf"{u_name}_(.+)_(\d{{5}})\.csv", u_file.name)
+            if m is None:
+                raise ValueError(f"Unexpected file name: {u_file}")
+            level, number = m.group(1), int(m.group(2))
+            files = {role: level_dir / f"{name}_{level}_{number:05d}.csv"
+                     for role, name in zip(ROLES, mapping) if name is not None}
+            sha = _sha256([files[role] for role in HASH_ORDER if role in files])
 
-                old = con.execute(
-                    "SELECT sha256 FROM shot WHERE campaign_id = ? AND level = ? AND number = ?",
-                    (campaign_id, level, number),
-                ).fetchone()
-                if old is not None:
-                    if old[0] != sha:
-                        raise ValueError(f"Raw files of {level}/{number:05d} changed since the import")
-                    skipped += 1
-                    continue
+            old = con.execute(
+                "SELECT sha256 FROM shot WHERE campaign_id = ? AND level = ? AND number = ?",
+                (campaign_id, level, number),
+            ).fetchone()
+            if old is not None:
+                if old[0] != sha:
+                    raise ValueError(f"Raw files of {level}/{number:05d} changed since the import")
+                skipped += 1
+                continue
 
-                t, channels = read_shot(level_dir, level, number)
-                n = [read_lecroy_header(f)[0] for f in files]
-                trig_time = read_lecroy_header(files[1])[1]  # C3
-                con.execute(
-                    "INSERT INTO shot (campaign_id, level, number, is_withstand, trig_time, n_c2, n_c3, n_c4,"
-                    " sha256, t, c2, c3, c4) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (campaign_id, level, number, int("Withstand" in level_dir.name), trig_time, *n,
-                     sha, _blob(t), *(_blob(channels[name]) for name in CHANNELS)),
-                )
-                new += 1
+            t, waveforms = read_shot(level_dir, level, number, channels)
+            n = [read_lecroy_header(files[role])[0] if role in files else None for role in ROLES]
+            trig_time = read_lecroy_header(files["u"])[1]
+            con.execute(
+                "INSERT INTO shot (campaign_id, level, number, is_withstand, trig_time, n_u, n_i_coarse, n_i_fine,"
+                " sha256, t, u, i_coarse, i_fine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (campaign_id, level, number, int("Withstand" in level_dir.name), trig_time, *n,
+                 sha, _blob(t), *(_blob(waveforms[role]) if role in waveforms else None for role in ROLES)),
+            )
+            new += 1
+        if new + skipped == 0:  # e.g. a wrong voltage channel: nothing to import (the campaign row is rolled back too)
+            raise ValueError(f"No {u_name}_<level>_<no>.csv files in the subfolders of {campaign_dir}")
     return new, skipped

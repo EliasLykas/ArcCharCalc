@@ -534,6 +534,49 @@
 SmartScreen (More info → Run anyway), Smart App Control, εγκατάσταση ανά χρήστη, New database / Import, ανανέωση και απεγκατάσταση. Νέο §1.8 «Build the Windows app»
 (Inno Setup, `version` → `uv sync` → `build.ps1`, τι βγαίνει στο `../results/app/`, τα αρχεία του `packaging/`). Ονόματα κουμπιών ελεγμένα στο `gui.py`. Η αρίθμηση των §1–5 δεν άλλαξε.
 
+## 2026-12-15
+**Κανάλια ανά campaign, βήματα 1–2 (ρόλοι στην ανάγνωση και στη βάση).** Ο χρήστης θέλει να ορίζει ποιο κανάλι είναι τι και να δουλεύει το πρόγραμμα και με 2 κανάλια (τάση + ρεύμα χονδρής κλίμακας).
+Πλάνο 8 βημάτων: 1 `read_shot`, 2 βάση, 3 μετάβαση υπάρχουσας βάσης (κρατά τις χειροκίνητες τιμές), 4 `i_fine` προαιρετικό στο pipeline, 5 επιλογή στο GUI/CLI, 6 γραφήματα/export, 7 έλεγχος, 8 docs.
+- `io_lecroy.py`: `DEFAULT_CHANNELS = {"u": "C3", "i_coarse": "C4", "i_fine": "C2"}`· `read_shot(..., channels)` διαβάζει μόνο τους ρόλους με κανάλι και επιστρέφει dict με κλειδιά τους ρόλους·
+  κοινός άξονας χρόνου από την τάση (πριν από το C2· ίδιος, αφού ελέγχεται με `array_equal`).
+- `db.py`: `campaign` + `ch_u`, `ch_i_coarse`, `ch_i_fine` (NULL = δεν υπάρχει)· `shot`: `n_u`, `n_i_coarse`, `n_i_fine`, `u`, `i_coarse`, `i_fine` αντί για `n_c2..`, `c2..` (`i_fine`, `n_i_fine` NULL επιτρέπεται).
+  `import_campaign(..., channels=DEFAULT_CHANNELS)`: έλεγχος ονομάτων (`C\d`, διαφορετικά, τάση και χονδρό υποχρεωτικά), άρνηση αν η campaign υπάρχει με άλλα κανάλια, αρχεία από το κανάλι της τάσης,
+  `trig_time` από την κεφαλίδα της τάσης. SHA-256 με σειρά `HASH_ORDER` = (i_fine, u, i_coarse) = η παλιά (C2, C3, C4), ώστε τα ήδη εισαγμένα shots να κρατούν το hash τους.
+  `load_shot` χωρίς `i_fine` αν είναι NULL. `connect` αρνείται βάση με στήλη `c3` («migrate it to channel roles first»).
+- `pipeline.py`: μόνο τα κλειδιά εισόδου (`"C3"` → `"u"`, `"C4"` → `"i_coarse"`, `"C2"` → `"i_fine"`)· οι έξοδοι `i_c4`, `i_c2`, `q_c4`, `q_c2` μένουν ως το βήμα 6. GUI, CLI καλούν το import με την προεπιλογή.
+- Έλεγχος 1 (`scratch/check_channel_roles.py`, import όλης της `56-1-2sheds_LI-1.2-50_pos` σε προσωρινή βάση, αυτόματες τιμές Φάσης Α και Β όλων των shots, πριν/μετά): **τα δύο JSON byte-for-byte ίδια**
+  (16 shots μαζί με 50, 70 kV: sha256, τ_A, C_g, Up, T1, πλάτος, τ_B, όλα τα γεγονότα).
+- Έλεγχος 2 (script στο tmp): ξανά import = 16 παραλείπονται· άλλα κανάλια σε υπάρχουσα campaign, ίδιο κανάλι δύο φορές, χωρίς χονδρό ρεύμα, `../C3` → ValueError· παλιά βάση → ValueError.
+  Import με `{"u": "C3", "i_coarse": "C4", "i_fine": None}`: 16 shots με `i_fine` NULL, Φάση Α (τ_A, C_g, Up, T1) ίδια με τα 3 κανάλια· Φάση Β → `KeyError 'i_fine'` (αναμενόμενο ως το βήμα 4).
+- Συνέπεια: η πραγματική βάση (`../results/arccharcalc_adr002.sqlite`) δεν ανοίγει με αυτόν τον κώδικα μέχρι το βήμα 3.
+
+**Κανάλια ανά campaign, βήματα 4–8 (το 3 παραλείπεται).** Ο χρήστης: «δεν με πειράζει να φτιάξω καινούρια db» → χωρίς script μετάβασης· η παλιά βάση απορρίπτεται («old format»), νέα βάση + import.
+- Βήμα 5α (GUI, `gui.py`): γραμμή «Import: polarity, Voltage, Current coarse, Current fine» (Combobox C1–C4, το fine και `none`, προεπιλογή `DEFAULT_CHANNELS`) πριν το κουμπί Import·
+  ετικέτα «Channels: …» δίπλα στην campaign (νέα `db.campaign_channels`). `import_campaign`: ValueError αν δεν βρεθεί κανένα αρχείο του καναλιού τάσης (αλλιώς σιωπηλά 0 shots).
+- Βήμα 4 (`pipeline.py`): ο βρόχος των ρευμάτων μόνο για τους ρόλους που υπάρχουν· `waveforms`: `i_coarse`, `q_coarse` πάντα, `i_fine`, `q_fine` μόνο αν υπάρχει λεπτό κανάλι (πρώην `i_c4`, `q_c4`, `i_c2`, `q_c2`).
+  Ο κώδικας του li (σε σχόλιο) θέλει `i_fine`: όταν επανέλθει, χρειάζεται κανόνας για campaign χωρίς λεπτό κανάλι.
+- Βήμα 5β (CLI, `__init__.py`): `import <db> <dir> <±1> [C3,C4[,C2]]` (2 ή 3 ονόματα, αλλιώς USAGE).
+- Βήμα 6: `plot_waveform` δέχεται `v_2=None` (μόνο η πρώτη καμπύλη)· GUI γραφήματα «Currents coarse/fine», «Current and charge (coarse)», ετικέτες coarse/fine αντί C4/C2·
+  `report.py`: `CSV_COLUMNS` με τα νέα ονόματα, το CSV γράφει μόνο όσες υπάρχουν, «Fine current peak» μόνο αν υπάρχει· `xlsx_export.py` το ίδιο. README: 2.1, 2.2 (πίνακας ρόλων), 3, 4, 5.
+- Έλεγχος 3 (`scratch/check_channel_waveforms.py`, από τα raw, όλα τα shots, κάθε κυματομορφή + γεγονότα):
+  κώδικας main (`PYTHONPATH=<main>/src`) έναντι νέου με 3 κανάλια: **209 πίνακες, όλοι `array_equal`** (με αντιστοίχιση ονομάτων).
+  Νέος με 2 κανάλια (`i_fine` None): 179 πίνακες = οι ίδιοι χωρίς τους 30 `i_fine`/`q_fine`· 39 διαφέρουν, **μόνο** στις άκρες (|t_sync| εκτός −4,5…44 µs: μέσα διαφορά ακριβώς 0):
+  χωρίς το C2 (50001 δείγματα) η αντοχή κρατά το 50002ο δείγμα του C3/C4, άρα αλλάζει η άκρη της παραγώγου SG της αναφοράς (I_c ≤ 0,8 mA). C_g (18,1267 pF) και όλα τα γεγονότα ίδια.
+- Έλεγχος 4 (script στο tmp, κρυφό παράθυρο, χωρίς παράθυρο προόδου): CLI import με `C3,C4` (16 shots· `C3,C4,C2,C1` → USAGE), GUI Run 15 shots, όλα τα 8 γραφήματα Φάσης Β × 15 shots και τα 2 της Α, Save·
+  `show`, `export` csv (στήλες χωρίς `i_fine`) και xlsx. Το ίδιο με 3 κανάλια (CSV με `i_fine`, «Fine current peak 7.06 A»). Έλεγχος 5 (GUI import): κανάλι τάσης C1 → ValueError και καμία campaign·
+  `C3, C4, none` → 16 shots, `i_fine` NULL· ξανά με άλλα κανάλια → ValueError.
+- Δεν ελέγχθηκαν: πραγματικά κλικ και εμφάνιση της νέας γραμμής Import, `.exe`.
+
+## 2026-12-16
+**GUI, παράθυρο προόδου στο Import** (ο χρήστης: «παράθυρο με μπάρα που θα δείχνει την κατάσταση του import campaign»).
+- `db.import_campaign(..., progress=None)`: προαιρετική συνάρτηση `progress(όνομα shot, έγιναν, σύνολο)`, καλείται πριν από κάθε shot. Τα αρχεία τάσης μαζεύονται πρώτα σε λίστα
+  (για το σύνολο) και ένας βρόχος αντί για δύο· ίδια σειρά (φάκελοι ταξινομημένοι, μετά αρχεία ταξινομημένα). CLI και scratch χωρίς αλλαγή (προεπιλογή `None`).
+- `gui.py` `_import`: περνά το υπάρχον `_show_progress("Import", …)` (το ίδιο παράθυρο με Run/Save, στο κέντρο, χωρίς κλικ στο κύριο) αντί για τον κέρσορα αναμονής· `_close_progress` στο τέλος
+  (και μετά από σφάλμα, μέσω `_show_error`).
+- Έλεγχος (script στο tmp, πραγματικό `App`, `askdirectory`/`showinfo` αντικατεστημένα): import της `56-1-2sheds_LI-1.2-50_pos` σε νέα βάση → 16 shots, 16 κλήσεις (0/16 «11kV (Withstand Voltage)/C3_11_00000.csv»
+  … 15/16 «70kV/C3_70_00002.csv»), παράθυρο κλειστό στο τέλος· ξανά → 16 skipped, επίσης με μπάρα.
+- Δεν ελέγχθηκαν: πραγματικά κλικ, `.exe`.
+
 ## Παράρτημα: αρχικό πλάνο (αυτούσιο από το παλιό PLAN, 2026-12-01)
 
 ### Context

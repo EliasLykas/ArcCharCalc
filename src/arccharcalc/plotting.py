@@ -18,7 +18,7 @@ def plot_waveform(
     t_1: np.ndarray,
     v_1: np.ndarray,
     t_2: np.ndarray,
-    v_2: np.ndarray,
+    v_2: np.ndarray | None,
     title: str,
     label_1: str = "1",
     label_2: str = "2",
@@ -27,7 +27,7 @@ def plot_waveform(
 ) -> tuple[Figure, Axes]:
     """Plot two waveforms on the same axes, in different colours.
 
-    Each waveform has its own time axis (µs), because the two are generally
+    v_2 may be None: only the first waveform (e.g. no fine-scale current). Each waveform has its own time axis (µs), because the two are generally
     on different axes (e.g. withstand on t_w - tau_A, breakdown on t).
     Amplitudes are plotted as given, in the unit named by ylabel (default kV). The input arrays are not modified.
     The figure is not shown here: the caller calls plt.show() (see `report.plot_run`).
@@ -36,7 +36,8 @@ def plot_waveform(
     fig = _figure(fig, (10, 5))
     ax = fig.subplots()
     ax.plot(t_1, v_1 , color="C0", label=label_1)
-    ax.plot(t_2, v_2 , color="C3", label=label_2)
+    if v_2 is not None:
+        ax.plot(t_2, v_2 , color="C3", label=label_2)
     ax.set_title(title)
     ax.set_xlabel("Time (μs)")
     ax.set_ylabel(ylabel)
@@ -54,13 +55,13 @@ def plot_charges(
     window: tuple[float, float] = (-0.5, 6.0),
     fig: Figure | None = None,
 ) -> tuple[Figure, Axes]:
-    """Plot Q (C4), Q_g = C_g * U_ref and Q_exc = Q - Q_g (μC) on one time axis t (μs, e.g. t_sync).
+    """Plot Q (coarse current), Q_g = C_g * U_ref and Q_exc = Q - Q_g (μC) on one time axis t (μs, e.g. t_sync).
 
     The view starts zoomed on `window` (μs), with the y axis up to 1.2 * max(Q_g) and down to the lowest
     value inside the window (or 0), because after breakdown Q_exc grows to ~1000 times Q_g.
     Not shown here, and `fig` as in plot_waveform.
     """
-    fig, ax = plot_waveform(t, q, t, q_g, title, label_1="Q (C4)", label_2="Q_g = C_g * U_ref",
+    fig, ax = plot_waveform(t, q, t, q_g, title, label_1="Q (coarse)", label_2="Q_g = C_g * U_ref",
                             ylabel="Charge (uC)", fig=fig)
     ax.plot(t, q_exc, color="C2", label="Q_exc = Q - Q_g")
     ax.legend()
