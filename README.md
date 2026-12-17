@@ -323,34 +323,37 @@ database); it closes by itself at the end. The main window opens at the centre o
    subfolders, not a level subfolder). A message shows how many shots were added or skipped.
 3. **Campaign.** Choose it in the list. The withstand and breakdown shots fill in.
 4. **Withstand shot.** Choose the shot used as reference (if the campaign has several).
-5. **Breakdown shots.** All are ticked (☑); click a shot to tick or untick it, or use **All** /
-   **None**. Run, Save and Export work on the ticked shots. A `*` after a shot in this list means it
-   was changed by hand (its τ_B or amplitude, or τ_A or C_g of the withstand) and not saved yet.
-6. **Run.** Processes the withstand (Phase A) and each ticked shot (Phase B and events) with the
+5. **Breakdown shots.** All are selected; Ctrl/Shift-click to choose a subset, or use **All** /
+   **None**. Run, Save and Export work on the selected shots. A `*` after a shot in this list means
+   it was changed by hand (its τ_B or amplitude, or τ_A or C_g of the withstand) and not saved yet.
+6. **Run.** Processes the withstand (Phase A) and each selected shot (Phase B and events) with the
    automatic values. A shot that fails (e.g. no current peak) is skipped and listed in a warning;
-   the others are kept. The table shows per shot: Up, amplitude, τ_B, T1 and the times of
-   fj, Ip1, Ip2. The line above it shows the withstand: Up, T1, τ_A, C_g.
-7. **Save.** Stores the withstand and the ticked shots of the last Run, with their current values (manual corrections
+   the others are kept. The results are on the tab **Results** (§3.1.1).
+7. **Save.** Stores the withstand and the selected shots of the last Run, with their current values (manual corrections
    included) and the automatic ones. The database keeps one analysis per shot: saving a shot again
    replaces what was saved before (no history; the code version is stored with it). Nothing is
    stored until you press it. Computed waveforms are not stored: they are computed again from the
    raw shot and the stored values.
 
-A `*` next to a value in the table means it differs from the automatic value. `-` means the event
-or value was not found.
-
-8. **Export…** Exports what is **saved** in the database for the ticked shots (not unsaved changes).
+8. **Export…** Exports what is **saved** in the database for the selected shots (not unsaved changes).
    A small window asks for the waveforms (`t_sync, u, i_coarse, i_fine, i_c, i_exc, q_coarse,
    q_fine, q_g, q_exc, e_exc`), whether to include the withstand (`t_sync, u, q_coarse`) and the
-   format; then you choose the folder. Before writing, a warning lists ticked shots that were never
+   format; then you choose the folder. Before writing, a warning lists selected shots that were never
    saved (left out) and shots with unsaved changes (their saved values are exported).
-   - **.xlsx**: one file per shot, `<campaign>_<level>kV_<shot>[_withstand].xlsx`, sheets
-     `summary` (Up, T1, τ, amplitude, C_g, events) and `waveforms` (every sample).
+   - **.xlsx**: one file per shot, `<campaign>_<level>kV_<shot>[_withstand].xlsx`, one sheet
+     `waveforms`: the chosen waveforms against t_sync, every sample (no events, no charts).
    - **.txt**: one file per shot and waveform, `<campaign>_<level>kV_<shot>[_withstand]_<name>.txt`,
      as an ATP-EMTP point source: one `(t,value)` per line, t in s, value in kV, A, µC or mJ,
      only t_sync ≥ 0, and a last point (t_last + 1 sample, 0) so the source ends at zero.
 
    Files with the same name are overwritten.
+
+### 3.1.1 Tab "Results"
+
+The line at the top shows the withstand of the last Run: Up, T1, τ_A, C_g. The table shows per
+shot: Up, amplitude, τ_B, T1 and the times of fj, Ip1, Ip2, with the current values (manual
+corrections included). A `*` next to a value means it differs from the automatic value; `-` means
+the event or value was not found.
 
 ### 3.2 Tab "Phase A (withstand)": τ_A and C_g
 

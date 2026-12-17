@@ -186,7 +186,7 @@ def process_breakdown(
         times["Ip2"] = float(t_sync[k_pk[1]])
 
     # Deferred (draft 1, 2026-12-04): li returns with arc_i and the modelling stage. To restore it, uncomment this block,
-    # the three imports at the top and "li" in gui.py (EVENTS, table columns) and xlsx_export.py (EVENT_NAMES).
+    # the three imports at the top and "li" in gui.py (EVENTS, table columns).
     # # li (leader inception) on C2, lower noise than C4, same I_c; search up to fj or C2 near its ceiling, whichever is first.
     # # The ceiling is looked for only from the search start, so a C2 near its ceiling on the front cannot end the search early.
     # i_c2 = currents["i_fine"]

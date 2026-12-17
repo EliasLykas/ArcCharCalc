@@ -123,7 +123,7 @@ def _manual(value: float, auto: float) -> str:
 
 
 class App:
-    """The main window: tabs Data (select, run, results, save, import), Phase A (withstand), Phase B (breakdowns) and Events (values at fj, Ip1, Ip2).
+    """The main window: tabs Data (select, run, save, export, import), Results (table), Phase A (withstand), Phase B (breakdowns) and Events (values at fj, Ip1, Ip2).
 
     A class, because the window must remember its state (database, results, current values) between clicks.
     """
@@ -146,13 +146,13 @@ class App:
         self.c_g: float | None = None  # nF, set by hand; None = from the Q-V fit
         self.shots: dict[str, _Shot] = {}
         self.w_saved: tuple[float, float] = (0.0, 0.0)  # (tau_A, C_g) as loaded by Run or written by Save
-        self.checked: set[str] = set()  # ticked breakdown shots: Run, Save and Export work on these
         self.progress: tuple[tk.Toplevel, ttk.Label, ttk.Progressbar] | None = None  # open only during Run or Save
 
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True)
         self.tabs = tabs
         self._build_data_tab(tabs)
+        self._build_results_tab(tabs)
         self._build_a_tab(tabs)
         self._build_b_tab(tabs)
         self._build_events_tab(tabs)
@@ -163,7 +163,7 @@ class App:
     # ----- building the tabs -----
 
     def _build_data_tab(self, tabs: ttk.Notebook) -> None:
-        """Tab Data: database, campaign, withstand and breakdown shots, Run, results table, Save, Import."""
+        """Tab Data: database, campaign, import, withstand and breakdown shots, Run, Save, Export."""
         tab = ttk.Frame(tabs, padding=8)
         tabs.add(tab, text="Data")
 
@@ -209,13 +209,12 @@ class App:
 
         row = ttk.Frame(tab)
         row.pack(fill="x", pady=(4, 0))
-        ttk.Label(row, text="Breakdown shots (click to tick; * = changed by hand, not saved)").pack(side="left")
-        ttk.Button(row, text="None", command=lambda: self._tick_all(False)).pack(side="right")
-        ttk.Button(row, text="All", command=lambda: self._tick_all(True)).pack(side="right", padx=4)
+        ttk.Label(row, text="Breakdown shots (Ctrl/Shift-click to choose several; * = changed by hand, not saved)").pack(side="left")
+        ttk.Button(row, text="None", command=lambda: self.shot_list.selection_clear(0, "end")).pack(side="right")
+        ttk.Button(row, text="All", command=lambda: self.shot_list.select_set(0, "end")).pack(side="right", padx=4)
         # exportselection=False: the selection stays when another widget (a combobox) selects text
-        self.shot_list = tk.Listbox(tab, height=10, exportselection=False, activestyle="none")
+        self.shot_list = tk.Listbox(tab, selectmode="extended", height=10, exportselection=False)
         self.shot_list.pack(fill="x")
-        self.shot_list.bind("<Button-1>", self._tick)
 
         row = ttk.Frame(tab)
         row.pack(fill="x", pady=4)
@@ -223,6 +222,10 @@ class App:
         ttk.Button(row, text="Save", command=self._save).pack(side="left", padx=4)
         ttk.Button(row, text="Export…", command=self._ask_export).pack(side="left")
 
+    def _build_results_tab(self, tabs: ttk.Notebook) -> None:
+        """Tab Results: the withstand line and one row per breakdown shot of the last Run, with the current values."""
+        tab = ttk.Frame(tabs, padding=8)
+        tabs.add(tab, text="Results")
         self.w_label = ttk.Label(tab, text="")
         self.w_label.pack(anchor="w")
         columns = ("shot", "up", "amplitude", "tau_b", "t1", "fj", "Ip1", "Ip2")  # "li" deferred (draft 1)
@@ -504,8 +507,8 @@ class App:
             self.withstand_box.current(0)
         else:
             self.withstand_box.set("")
-        self.checked = {_key(*k) for k in self.breakdown_keys}
         self._fill_shot_list()
+        self.shot_list.select_set(0, "end")
 
     def _unsaved(self, key: str) -> bool:
         """True if the shot of the last Run was changed by hand (its amplitude or tau_B, or tau_A or C_g of the withstand)
@@ -517,32 +520,24 @@ class App:
                                                (self.w.tau, self.w_saved[0]), (self.w.c_g, self.w_saved[1])))
 
     def _fill_shot_list(self) -> None:
-        """Write the breakdown shot list again: tick box, name and * if changed by hand and not saved."""
-        self.shot_list.delete(0, "end")
-        for k in self.breakdown_keys:
-            key = _key(*k)
-            box = "☑" if key in self.checked else "☐"
-            self.shot_list.insert("end", f"{box}  {key}{' *' if self._unsaved(key) else ''}")
+        """Write the breakdown shot names, with * if changed by hand and not saved. Only rows whose text changes are
+        written again, so the selection and the scroll position stay as they are."""
+        for i, k in enumerate(self.breakdown_keys):
+            text = f"{_key(*k)}{' *' if self._unsaved(_key(*k)) else ''}"
+            if i < self.shot_list.size() and self.shot_list.get(i) == text:
+                continue
+            selected = self.shot_list.selection_includes(i)
+            self.shot_list.delete(i)  # no-op past the end (a new list)
+            self.shot_list.insert(i, text)
+            if selected:
+                self.shot_list.select_set(i)
+        self.shot_list.delete(len(self.breakdown_keys), "end")  # rows of a previous, longer list
 
-    def _tick(self, event: tk.Event) -> str:
-        """Click on the shot list: tick or untick the shot under the mouse."""
-        i = self.shot_list.nearest(event.y)  # the row under the mouse (the last one below the list)
-        if self.breakdown_keys and event.y <= sum(self.shot_list.bbox(i)[1::2]):  # bbox: x, y, width, height of row i
-            key = _key(*self.breakdown_keys[i])  # nearest: the row under the mouse
-            self.checked ^= {key}  # ^= : symmetric difference, adds the key if missing, removes it if there
-            self._fill_shot_list()
-        return "break"  # no Listbox selection highlight: the tick box is the selection
-
-    def _tick_all(self, on: bool) -> None:
-        """Buttons All / None: tick or untick every breakdown shot."""
-        self.checked = {_key(*k) for k in self.breakdown_keys} if on else set()
-        self._fill_shot_list()
-
-    def _ticked(self) -> list[tuple[str, int]]:
-        """(level, number) of the ticked breakdown shots, in list order; ValueError if none."""
-        chosen = [k for k in self.breakdown_keys if _key(*k) in self.checked]
+    def _chosen(self) -> list[tuple[str, int]]:
+        """(level, number) of the selected breakdown shots, in list order; ValueError if none."""
+        chosen = [self.breakdown_keys[i] for i in self.shot_list.curselection()]
         if not chosen:
-            raise ValueError("Tick at least one breakdown shot")
+            raise ValueError("Choose at least one breakdown shot")
         return chosen
 
     def _import(self) -> None:
@@ -568,7 +563,7 @@ class App:
         """Phase A once, then for each chosen breakdown shot Phase B and 3-4, with the automatic values."""
         if self.con is None or not self.withstand_box.get():
             raise ValueError("Open a database and choose a campaign with a withstand shot first")
-        chosen = self._ticked()
+        chosen = self._chosen()
         campaign = self.campaign_box.get()
         polarity = campaign_polarity(self.con, campaign)
         w_level, w_number = self.withstand_keys[self.withstand_box.current()]
@@ -653,13 +648,14 @@ class App:
         self._busy(False)
 
     def _save(self) -> None:
-        """Store the withstand and the ticked breakdown shots of the last Run with their current and automatic values
+        """Store the withstand and the chosen breakdown shots of the last Run with their current and automatic values
         (one transaction). A shot saved before is replaced."""
         if self.w is None:
             raise ValueError("Nothing to save: press Run first")
-        shots = {key: s for key, s in self.shots.items() if key in self.checked}
+        chosen = {_key(*k) for k in self._chosen()}
+        shots = {key: s for key, s in self.shots.items() if key in chosen}
         if not shots:
-            raise ValueError("Tick at least one shot of the last Run")
+            raise ValueError("None of the chosen shots was in the last Run: press Run first")
         self._busy(True)
         total = len(shots) + 1  # each shot, writing
         results = []  # process changed shots before the transaction
@@ -684,7 +680,7 @@ class App:
         """Button Export…: a small window to choose the waveforms, the withstand and the format, then _export."""
         if self.con is None or not self.withstand_box.get():
             raise ValueError("Open a database and choose a campaign with a withstand shot first")
-        self._ticked()  # ValueError now, before the window opens, if nothing is ticked
+        self._chosen()  # ValueError now, before the window opens, if nothing is chosen
         win = tk.Toplevel(self.root)
         win.title("Export")
         win.transient(self.root)
@@ -724,19 +720,19 @@ class App:
         win.grab_set()  # the main window waits until this one closes
 
     def _export(self, columns: list[str], fmt: str, with_withstand: bool) -> None:
-        """Export what is SAVED in the database for the ticked shots (computed again from the stored choices, as
+        """Export what is SAVED in the database for the chosen shots (computed again from the stored choices, as
         `arccharcalc export`). Unsaved shots are left out and unsaved changes ignored, after a warning."""
         campaign = self.campaign_box.get()
         polarity = campaign_polarity(self.con, campaign)
         w_level, w_number = self.withstand_keys[self.withstand_box.current()]
         unsaved, changed = [], []
-        for level, number in self._ticked():
+        for level, number in self._chosen():
             choice = load_breakdown_choice(self.con, campaign, level, number)
             if choice is None or (choice.w_level, choice.w_shot) != (w_level, w_number):
                 unsaved.append((level, number))
             elif self._unsaved(_key(level, number)):
                 changed.append((level, number))
-        saved = [k for k in self._ticked() if k not in unsaved]
+        saved = [k for k in self._chosen() if k not in unsaved]
         text = ""
         if with_withstand and load_withstand_choice(self.con, campaign, w_level, w_number) is None:
             text += f"Withstand {_key(w_level, w_number)} was never saved: its automatic values are exported.\n\n"
@@ -770,13 +766,13 @@ class App:
     def _refresh_current_tab(self) -> None:
         """Bring the tab just opened up to date (values may have changed on another tab)."""
         tab = self.tabs.index("current")
-        if tab == 0:
+        if tab == 1:
             self._refresh_table()
-        elif tab == 1:
-            self._draw_a(keep_view=True)
         elif tab == 2:
+            self._draw_a(keep_view=True)
+        elif tab == 3:
             self._draw_b(keep_view=True)
-        else:
+        elif tab == 4:
             self._refresh_events()
 
     def _refresh_events(self) -> None:
