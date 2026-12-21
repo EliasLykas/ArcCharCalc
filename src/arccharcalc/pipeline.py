@@ -95,7 +95,7 @@ def process_withstand(
     # Only C4: C2 clips the current front, so its charge, and hence its C_g, would be wrong (user, 2026-11-24).
     # Offset on t_w (t_end_w is a t_w time); the charge on t_w_sync, from t_sync = 0.
     q_w = charge_uc(t_w_sync, polarity * current_a(t_w, ch_w["i_coarse"], t_end_w), 0.0)  # μC
-    c_g, cg_se = cg_qv(u_w[front_w], q_w[front_w])  # nF; [front_w] keeps only the samples of the fit window
+    c_g, cg_se = cg_qv(u_w[front_w] - np.interp(0.0, t_w_sync, u_w), q_w[front_w])  # nF; [front_w] keeps only the samples of the fit window
     # Check (kept for verification, not run): standard error of C_g and a fit with free intercept.
     # slope, intercept = np.polyfit(u_w[front_w], q_w[front_w], 1)
     # print(f"C_g from C4 (pF): {c_g * 1000:.2f} +/- {cg_se * 1000:.2f}, "
@@ -163,7 +163,7 @@ def process_breakdown(
 
     # Phase 3.1: capacitive charge Q_g = C_g * U_ref and discharge charge Q_exc = Q - Q_g, on the same time.
     # C4 and its own C_g (same channel). u_ref is interpolated on the measured samples (t_sync), np.interp keeps its edge values outside.
-    q_g = w.c_g * np.where(t_sync >= 0, np.interp(t_sync, w.t_sync, u_ref), 0)  # nF * kV = uC
+    q_g = w.c_g * (np.where(t_sync >= 0, np.interp(t_sync, w.t_sync, u_ref) - np.interp(0.0, w.t_sync, u_ref), 0))  # nF * kV = uC
     q_exc = charges["i_coarse"] - q_g
     
     # Phase 3.2: capacitive current I_c = C_g * dU_ref/dt (Savitzky-Golay on the reference), I_exc = I - I_c.

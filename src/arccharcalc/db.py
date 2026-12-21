@@ -241,6 +241,7 @@ def resume_withstand(
 ) -> tuple[Withstand, float, float]:
     """Phase A of a withstand shot with its stored choices (tau_A, C_g), or the automatic ones if never saved.
 
+    The stored C_g is used only if it was set by hand; an automatic one is fitted again, so it follows changes of the fit.
     Returns (w, tau_a_auto, c_g_auto): the result in use and the automatic values, as `save_withstand` takes them.
     """
     t_w, ch_w = load_shot(con, campaign, level, number)
@@ -251,7 +252,9 @@ def resume_withstand(
         return w, tau_a, w.c_g
     w = process_withstand(t_w, ch_w, level, number, polarity, choice.tau_a)
     c_g_auto = w.c_g  # the Q-V fit at the stored tau_A
-    return dataclasses.replace(w, c_g=choice.c_g), choice.tau_a_auto, c_g_auto
+    if abs(choice.c_g - choice.c_g_auto) > 1e-9:  # set by hand (tolerance as GUI _manual): keep it
+        w = dataclasses.replace(w, c_g=choice.c_g)
+    return w, choice.tau_a_auto, c_g_auto
 
 
 def resume_breakdown(

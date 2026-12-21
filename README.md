@@ -361,7 +361,7 @@ The withstand shot is shifted in time by τ_A onto the double exponential of the
 (t_sync = t − τ_A). Plots:
 
 - `Withstand vs double exponential`: check that the fronts overlap.
-- `Q-V (C_g)`: charge against voltage on the front, with the fitted line Q = C_g·U.
+- `Q-V (C_g)`: charge against voltage on the front, with the fitted line Q = C_g·(U − U(0)), U(0) = voltage at t_sync = 0.
 
 Corrections (each row: `◀◀ ◀ ▶ ▶▶ Reset [value] Set`):
 

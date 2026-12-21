@@ -160,7 +160,7 @@ def plot_two_axes(
 def plot_qv(
     t_sync: np.ndarray, u: np.ndarray, q: np.ndarray, c_g: float, title: str, fig: Figure | None = None
 ) -> tuple[Figure, Axes]:
-    """Plot the Q-V curve of the withstand shot and the fitted line Q = C_g * U, to check C_g by eye.
+    """Plot the Q-V curve of the withstand shot and the fitted line Q = C_g * (U - U(0)), to check C_g by eye.
 
     t_sync (μs), u (kV, positive) and q (μC) on the same samples; c_g in nF (μC/kV = nF).
     The samples of the fit window (`cg_fit_window`: t_sync >= 0 up to 90 % of Up) are drawn in colour,
@@ -172,8 +172,9 @@ def plot_qv(
     ax = fig.subplots()
     ax.plot(u, q, color="0.6", label="Rest of the shot")
     ax.plot(u[window], q[window], color="C0", label="Fit window (t_sync ≥ 0, to 90 % of Up)")
-    u_line = np.array([0.0, u.max()])
-    ax.plot(u_line, c_g * u_line, color="C3", linestyle="--", label=f"Q = C_g U, C_g = {c_g * 1000:.2f} pF")
+    u0 = np.interp(0.0, t_sync, u)  # voltage at t_sync = 0, where Q = 0 (as in the fit of process_withstand)
+    u_line = np.array([u0, u.max()])
+    ax.plot(u_line, c_g * (u_line - u0), color="C3", linestyle="--", label=f"Q = C_g (U - U(0)), C_g = {c_g * 1000:.2f} pF")
     ax.set_title(title)
     ax.set_xlabel("Voltage (kV)")
     ax.set_ylabel("Charge (μC)")
