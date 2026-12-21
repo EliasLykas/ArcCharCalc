@@ -69,7 +69,7 @@ def remove_offset(t: np.ndarray, v: np.ndarray, t_window: float) -> np.ndarray:
 def baseline_stats(
     t: np.ndarray, v: np.ndarray, t_window : float
 ) -> tuple[float, float, float]:
-    """Return (mean, std, half difference) of v over the samples before t_end.
+    """Return (mean, std, half difference) of v over the samples before t_window.
 
     The half difference is mean(second half) - mean(first half) of the window:
     close to zero when the baseline is quiet, large when it drifts.
@@ -87,18 +87,18 @@ def voltage_kv(t: np.ndarray, c3: np.ndarray, t_window: float) -> np.ndarray:
 def current_a(t: np.ndarray, c: np.ndarray, t_window: float) -> np.ndarray:
     """Convert a current channel (C2 or C4, volts) to amperes.
 
-    t_end is the offset window end of the shot, taken from C3 (offset_window_end).
+    t_window is the offset window end of the shot, taken from C3 (offset_window_end).
     """
     return remove_offset(t, c, t_window) * CURRENT_SCALE
 
 
 def charge_uc(t: np.ndarray, i: np.ndarray, t_start: float) -> np.ndarray:
-    """Return the charge (uC) passed since t_start (μs), the onset of the wave.
+    """Return the charge (uC) passed since t_start (μs); the callers use t_sync = 0 (decision 2026-11-30).
 
     Cumulative trapezoid rule; the current before t_start counts as zero. With t
     in μs and i in A the result is directly in μC. Excel uses the rectangle rule,
     which differs from this by i * dt / 2 (0.05 uC at a 400 A peak, 0.001 uC at
-    2 A): see plan/PLAN.md, decision 2026-10-29.
+    2 A): see plan/DECISIONS.md, 2026-10-29.
     """
     i = np.where(t >= t_start, i, 0.0)
     return np.concatenate([[0.0], np.cumsum((i[1:] + i[:-1]) / 2 * np.diff(t))])

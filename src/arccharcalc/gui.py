@@ -618,6 +618,14 @@ class App:
             s.result = self._process(s, s.amplitude, s.tau)
         return s.result
 
+    def _try_result(self, s: _Shot) -> Breakdown | str:
+        """As _result, but the error text if the shot cannot be processed with its current values (e.g. after a change
+        of tau_A), so that one shot does not stop the others."""
+        try:
+            return self._result(s)
+        except ValueError as e:
+            return str(e)
+
     def _process(self, s: _Shot, amplitude: float, tau_b: float) -> Breakdown:
         """process_breakdown of one shot against the current withstand, for the given amplitude and tau_B."""
         return process_breakdown(s.t, s.channels, s.level, s.number, self.polarity, self.w, amplitude, tau_b)
@@ -634,7 +642,10 @@ class App:
         ))
         self._busy(True)  # shots changed by tau_A or C_g are processed again here
         for key, s in self.shots.items():
-            b = self._result(s)
+            b = self._try_result(s)
+            if isinstance(b, str):  # the reason is shown when the shot is chosen on the Phase B tab
+                self.table.insert("", "end", values=(key, "failed", *["-"] * 6))
+                continue
 
             def ev(name: str) -> str:
                 """Time of event `name` as table text, or '-' if the shot has none."""
@@ -658,23 +669,31 @@ class App:
             raise ValueError("None of the chosen shots was in the last Run: press Run first")
         self._busy(True)
         total = len(shots) + 1  # each shot, writing
-        results = []  # process changed shots before the transaction
+        results, failed = [], []  # process changed shots before the transaction
         for i, (key, s) in enumerate(shots.items()):
             self._show_progress("Save", f"Shot {key}", i, total)
-            results.append(self._result(s))
+            b = self._try_result(s)
+            if isinstance(b, str):
+                failed.append(f"{key}: {b}")
+            else:
+                results.append((s, b))
+        if not results:
+            raise ValueError("Nothing saved:\n" + "\n".join(failed))
         self._show_progress("Save", "Writing to the database", total - 1, total)
         with self.con:  # all or nothing
             save_withstand(self.con, self.campaign, self.w, self.tau_a_auto, self.c_g_auto)
-            for s, b in zip(shots.values(), results):  # results are in the order of shots
+            for s, b in results:
                 save_breakdown(self.con, self.campaign, self.w, b, s.amplitude_auto, s.tau_auto)
         self.w_saved = (self.w.tau, self.w.c_g)
-        for s in shots.values():
+        for s, _ in results:
             s.saved = (s.amplitude, s.tau)
         self._close_progress()
         self._busy(False)
         self._fill_shot_list()
         messagebox.showinfo("Save", f"Saved the withstand and {len(results)} shots (replacing what was saved before).\n"
                                     f"Show them with: uv run arccharcalc show <database> {self.campaign}")
+        if failed:
+            messagebox.showwarning("Save", "Not saved:\n" + "\n".join(failed))
 
     def _ask_export(self) -> None:
         """Button Export…: a small window to choose the waveforms, the withstand and the format, then _export."""
@@ -780,7 +799,7 @@ class App:
         table = self.events_table
         table.delete(*table.get_children())
         self._busy(True)  # shots changed on another tab are processed again here
-        results = {key: self._result(s) for key, s in self.shots.items()}
+        results = {key: self._try_result(s) for key, s in self.shots.items()}
         self._busy(False)
         ids = [f"s{i}" for i in range(len(results))]  # plain column ids; the shot name goes in the heading
         table.config(columns=("quantity", *ids))
@@ -791,7 +810,7 @@ class App:
             table.column(col, width=100, anchor="e", stretch=False)
         for name in EVENTS:
             for q, label, fmt in EVENT_QUANTITIES:
-                cells = [fmt.format(b.events[name][q]) if name in b.events else "-" for b in results.values()]
+                cells = [fmt.format(b.events[name][q]) if not isinstance(b, str) and name in b.events else "-" for b in results.values()]
                 table.insert("", "end", values=(f"{name} {label}", *cells))
 
     # ----- drawing -----

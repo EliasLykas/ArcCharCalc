@@ -20,6 +20,10 @@ FJ_WINDOW_US = 0.02
 FJ_ORDER = 3
 FJ_SEARCH_FROM_US = 0.3
 
+# A shot whose voltage never falls below this fraction of its peak afterwards did not break down (the insulator held).
+# The LI tail alone stays above ~0.5 up to the end of the record (45 us); a collapsed voltage goes to ~0.
+COLLAPSE_FRACTION = 0.3
+
 # Leader inception li (Angeli-Knai 2022, 3.1.1): start of the steady rise of the discharge current, i.e. of the
 # last run of di/dt > 0 that lasts up to the search end. Savitzky-Golay window LI_WINDOW_US: shorter windows break
 # the rise on single streamer pulses (9 shots, C2, 2026-11-26). The last zero crossing of the current is not used:
@@ -55,6 +59,12 @@ def front_time(t: np.ndarray, u: np.ndarray, peak: float) -> float:
     return FRONT_FACTOR * (t90 - t30)
 
 
+def collapses(u: np.ndarray) -> bool:
+    """True if u (kV, positive) falls below COLLAPSE_FRACTION of its peak after the peak, i.e. the shot broke down."""
+    k = np.argmax(u)
+    return bool(u[k:].min() < COLLAPSE_FRACTION * u[k])
+
+
 def current_peaks(i: np.ndarray) -> np.ndarray:
     """Return the indices of the peaks of i (A) in time order: [0] is Ip1, [1] (if any) Ip2.
 
@@ -67,11 +77,11 @@ def current_peaks(i: np.ndarray) -> np.ndarray:
     return peaks
 
 
-def t_final_jump(t: np.ndarray, i: np.ndarray, k_peak: int) -> float:
+def t_final_jump(t: np.ndarray, i: np.ndarray, k_peak: int) -> float | None:
     """Return the time (μs) of the final jump: the maximum of di/dt before the peak k_peak.
 
     t is t_sync (μs, uniform), i the discharge current (A); only t >= FJ_SEARCH_FROM_US is searched.
-    Raises ValueError if that start is not before the peak.
+    Returns None if that start is not before the peak (breakdown early on the front).
     """
     dt = t[1] - t[0]
     n = int(round(FJ_WINDOW_US / dt)) | 1  # odd window length, in samples
@@ -80,7 +90,7 @@ def t_final_jump(t: np.ndarray, i: np.ndarray, k_peak: int) -> float:
     # didt = np.gradient(i, t)
     lo = np.searchsorted(t, FJ_SEARCH_FROM_US)
     if lo >= k_peak:
-        raise ValueError("The current peak comes before the search start of the final jump")
+        return None
     return float(t[lo + np.argmax(didt[lo : k_peak + 1])])
 
 

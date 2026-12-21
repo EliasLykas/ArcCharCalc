@@ -10,8 +10,8 @@ tested. The event `arc_i` is not implemented yet.
 What it computes, per breakdown shot:
 
 - U(t), Up, T1 of the voltage; I(t) and Q(t) of the currents;
-- the geometric capacitance C_g of the gap (from a withstand shot, Q = C_g·U);
-- capacitive current I_c = C_g·dU_ref/dt and charge Q_g = C_g·U_ref;
+- the geometric capacitance C_g of the gap (from a withstand shot, Q = C_g·(U − U(0)), U(0) = voltage at t_sync = 0);
+- capacitive current I_c = C_g·dU_ref/dt and charge Q_g = C_g·(U_ref − U_ref(0));
 - discharge current I_exc = I − I_c, charge Q_exc = Q − Q_g, energy E_exc = ∫U·I_exc dt;
 - events and the values of t, U, I_exc, Q_exc at each of them:
   `fj` (final jump), `Ip1`, `Ip2` (current peaks). Leader inception (`li`) is left out of this first
@@ -285,6 +285,11 @@ The polarity (`+1` or `-1`) belongs to the whole campaign and is given **once, a
 It cannot be changed later: importing the same campaign again with the other polarity is refused.
 Keep positive and negative shots in separate campaign folders.
 
+It is the sign of the waves **in the CSV files**, not of the impulse: if the oscilloscope already inverts
+the channels, a negative campaign is recorded positive and is imported with `+1` (e.g.
+`56-2-2sheds_LI-1.2-50_neg`). With the wrong sign the Run stops with "The wave is mostly of the other polarity".
+The results are always positive, so the real polarity is only in the campaign name.
+
 ### 2.6 Raw data stay untouched
 
 The import only reads the CSVs and copies them into the database (SQLite). After that the program
@@ -447,7 +452,7 @@ A database made before 2026-12-03 (with runs) is refused: it has to be migrated 
 
 ## 5. Known limits
 
-- Negative polarity is not tested yet.
+- Negative impulses recorded inverted (`+1`) run; files with negative waves (`-1`) were tested only with mirrored positive shots.
 - Scale factors, generator parameters and detection thresholds are constants in the modules, not
   per-campaign settings.
 - `arc_i` (start of the arc) is not computed.

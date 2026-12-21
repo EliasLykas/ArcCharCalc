@@ -10,6 +10,7 @@ from arccharcalc.features import (
     # LI_SEARCH_FROM_US,
     cg_fit_window,
     cg_qv,
+    collapses,
     current_peaks,
     front_time,
     t_final_jump,
@@ -89,7 +90,7 @@ def process_withstand(
 
     t_w_sync = t_w - tau_a  # align the withstand on its own t_sync axis
 
-    # Geometric capacitance C_g: Q = C_g * U on the withstand front, from t_sync = 0 (start of the reference) to the
+    # Geometric capacitance C_g: Q = C_g * (U - U(0)) on the withstand front (decision 2026-12-21), from t_sync = 0 (start of the reference) to the
     # first 90 % of Up (cg_fit_window).
     front_w = cg_fit_window(t_w_sync, u_w)  # boolean mask of the fit window
     # Only C4: C2 clips the current front, so its charge, and hence its C_g, would be wrong (user, 2026-11-24).
@@ -97,7 +98,7 @@ def process_withstand(
     q_w = charge_uc(t_w_sync, polarity * current_a(t_w, ch_w["i_coarse"], t_end_w), 0.0)  # μC
     c_g, cg_se = cg_qv(u_w[front_w] - np.interp(0.0, t_w_sync, u_w), q_w[front_w])  # nF; [front_w] keeps only the samples of the fit window
     # Check (kept for verification, not run): standard error of C_g and a fit with free intercept.
-    # slope, intercept = np.polyfit(u_w[front_w], q_w[front_w], 1)
+    # slope, intercept = np.polyfit(u_w[front_w] - np.interp(0.0, t_w_sync, u_w), q_w[front_w], 1)
     # print(f"C_g from C4 (pF): {c_g * 1000:.2f} +/- {cg_se * 1000:.2f}, "
     #       f"free intercept: {slope * 1000:.2f} pF, intercept {intercept:+.4f} uC")
 
@@ -126,6 +127,7 @@ def process_breakdown(
     """Phase B and Phase 3-4 for a given amplitude and tau_B (from `align_breakdown`): I_exc, Q_exc, E_exc and the events.
 
     t, channels: time (us) and raw channels (V) of the breakdown shot, as `read_shot`/`load_shot` give them.
+    Raises ValueError if the shot did not break down. fj is left out if Ip1 comes before its search start.
     """
     # Check (kept for verification, not run): time axis of the shot.
     # print("\nSamples:          ", len(t))
@@ -140,6 +142,8 @@ def process_breakdown(
     # print(f"\nOffset window end (us): {t_end:.3f}")
     # print(f"C3 baseline: mean {mean:.4f} V, std {std:.4f} V, half difference {halves:+.4f} V")
 
+    if not collapses(polarity * u):
+        raise ValueError("No breakdown: the voltage does not collapse")
     up = (polarity * u).max()  # with polarity, so it is also right for negative shots
     u_ref = amplitude * w.u / w.up  # the withstand reference scaled to the amplitude, as in align_breakdown
     try:
@@ -161,7 +165,7 @@ def process_breakdown(
         #       f"half difference {halves * 100:+.4f} A")
         # print(f"{name} peak (A): {currents[name].max():.2f}, charge at t_sync = {CHARGE_AT_US:g} us (uC): {charges[name][k]:.3f}")
 
-    # Phase 3.1: capacitive charge Q_g = C_g * U_ref and discharge charge Q_exc = Q - Q_g, on the same time.
+    # Phase 3.1: capacitive charge Q_g = C_g * (U_ref - U_ref(0)), so Q_g = 0 at t_sync = 0 like Q, and discharge charge Q_exc = Q - Q_g, on the same time.
     # C4 and its own C_g (same channel). u_ref is interpolated on the measured samples (t_sync), np.interp keeps its edge values outside.
     q_g = w.c_g * (np.where(t_sync >= 0, np.interp(t_sync, w.t_sync, u_ref) - np.interp(0.0, w.t_sync, u_ref), 0))  # nF * kV = uC
     q_exc = charges["i_coarse"] - q_g
@@ -181,7 +185,10 @@ def process_breakdown(
     # Phase 4.2: events fj (final jump, before Ip1), Ip1 (first peak of I_exc) and Ip2 (second peak,
     # only if there is one), with U, I_exc, Q_exc, E_exc at each.
     k_pk = current_peaks(i_exc)
-    times = {"fj": t_final_jump(t_sync, i_exc, k_pk[0]), "Ip1": float(t_sync[k_pk[0]])}
+    times = {"Ip1": float(t_sync[k_pk[0]])}
+    t_fj = t_final_jump(t_sync, i_exc, k_pk[0])
+    if t_fj is not None:
+        times = {"fj": t_fj, **times}  # fj first: time order
     if len(k_pk) > 1:
         times["Ip2"] = float(t_sync[k_pk[1]])
 
@@ -193,7 +200,7 @@ def process_breakdown(
     # lo = int(np.searchsorted(t_sync, LI_SEARCH_FROM_US))
     # at_ceiling = i_c2[lo:] >= LI_C2_CEILING * i_c2.max()
     # k_ceiling = lo + int(np.argmax(at_ceiling)) if at_ceiling.any() else len(i_c2)
-    # k_end = min(int(np.searchsorted(t_sync, times["fj"])), k_ceiling)
+    # k_end = min(int(np.searchsorted(t_sync, times.get("fj", times["Ip1"]))), k_ceiling)
     # t_li = t_steady_rise(t_sync, i_c2 - i_c, k_end)
     # if t_li is not None:  # None if the rise already runs at t_sync = 0
     #     times["li"] = t_li
