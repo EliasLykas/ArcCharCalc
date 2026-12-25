@@ -8,10 +8,12 @@ must reproduce its numbers. Thesis-wide rules: see `../CLAUDE.md`.
 1. Read `plan/PLAN.md` (current status, method in force, open decisions). When a step is
    done, update its "Τώρα" section and add the details (checks, numbers, scripts) to
    `plan/LOG.md`; new decisions go to `plan/DECISIONS.md`. Read LOG/DECISIONS only when needed.
-2. Read the procedure note of the reference Excel workflow, the specification for this code
-   (vault path in `../CLAUDE.md`, "Notes"; read-only, never edit the vault).
-   If the code or plan disagrees with it, ask.
-   Never write the supervisor's name in this repo (it is public on GitHub).
+2. Before changing or checking any calculation, read the procedure note of the reference Excel
+   workflow, the specification for this code (vault path in `../CLAUDE.md`, "Notes"; read-only,
+   never edit the vault). If the code or plan disagrees with it, ask.
+   Not needed for GUI, README or packaging work.
+
+Never write the supervisor's name in this repo (it is public on GitHub).
 
 ## How I want to work
 - I'm learning Python, but I want to move faster: you may write the code.
@@ -47,19 +49,8 @@ must reproduce its numbers. Thesis-wide rules: see `../CLAUDE.md`.
 - Background sessions work in a worktree and never commit there either. They end with the
   `patch-for-main` skill: one patch, adapted to main as it is now, that I apply with `git apply`.
 
-## Phase 2 conventions (agreed 2026-10-31, revised 2026-11-05, details in `plan/PLAN.md`)
-- `generator.py`: only the per-unit double exponential `double_exp_pu` (unit peak) from the equivalent R, C
-  of the generator (`MarxParams`). No U0, η or Up_ref.
-- Phase A reference = `u_withstand.max() · double_exp_pu(t − τ)`: fixed shape AND fixed amplitude, the only free
-  parameter is the shift τ. Never free T1, T2. `t_sync = t − τ`. Polarity is a separate quantity.
-- Matching shifts the MEASURED time by τ onto a FIXED reference given as samples (`match` in `reference.py`,
-  shared by Phase A and B). Window = measured front, 30% → 90% of the reference peak (or the measured max).
-- The name `reference.py` is kept for the future time-fitting (matching) module.
-- Charge and energy are integrated from t_sync = 0 (decision 2026-11-30): on the t_sync axis, in both
-  withstand (C_g fit window too) and breakdown. Not from the onset, not from the oscilloscope's t = 0.
-- Phase A done. Phase B (2026-11-10, in progress): reference = measured withstand on its t_sync axis (t_w − τ_A),
-  scaled by `breakdown_amplitude` (measured peak, or Up_w·level/level_w if the shot is > 2 % below it).
-
-## Verification
-- Every number we compute must be checked against the reference Excel values
-  (`../data/reference/`) before it counts as done.
+## Calculation method
+Method in force: `plan/PLAN.md`, "Ισχύουσα μέθοδος". Never change these without asking:
+- The fit never frees T1, T2 or the amplitude: the only free parameter is the shift τ.
+- No U0, η or Up_ref in `generator.py`.
+- Charge and energy are integrated from t_sync = 0, never from the onset or the oscilloscope's t = 0.

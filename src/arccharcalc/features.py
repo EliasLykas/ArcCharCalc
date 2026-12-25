@@ -94,7 +94,7 @@ def t_final_jump(t: np.ndarray, i: np.ndarray, k_peak: int) -> float | None:
     return float(t[lo + np.argmax(didt[lo : k_peak + 1])])
 
 
-def t_steady_rise(t: np.ndarray, i: np.ndarray, k_end: int) -> float | None:
+def t_leader_inception(t: np.ndarray, i: np.ndarray, k_end: int) -> float | None:
     """Return the time (μs) where the steady rise of i (A) starts: the last run of di/dt > 0 reaching k_end.
 
     t is t_sync (μs, uniform); only LI_SEARCH_FROM_US <= t < t[k_end] is searched.
@@ -113,10 +113,12 @@ def t_steady_rise(t: np.ndarray, i: np.ndarray, k_end: int) -> float | None:
     #     return None
     # s = (seg[n:] - seg[:-n]) / (n * dt)  # mean di/dt of every window [k, k+n]
     # return float(t[lo + np.argmax(s)])
-    not_rising = np.flatnonzero(didt[lo:k_end] <= 0)
-    if len(not_rising) == 0 or not_rising[-1] == k_end - lo - 1:
-        return None
-    return float(t[lo + not_rising[-1] + 1])  # first sample of the last run of di/dt > 0
+    zc = np.flatnonzero(i[lo:k_end] <= 0)  # last zero crossing of i
+    not_rising = 0 # np.flatnonzero(didt[zc:k_end] <= 0)
+    #if len(not_rising) == 0 or not_rising[-1] == k_end - zc - 1:
+    #    return None
+    last_zc = lo + zc[-1] if len(zc) > 0 else lo
+    return float(t[last_zc + not_rising + 1])  # first sample of the last run of di/dt > 0
 
 
 def cg_fit_window(t_sync: np.ndarray, u: np.ndarray) -> np.ndarray:
